@@ -5,7 +5,7 @@
 #              than symlinks. Run with sudo from a user's clone.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-10-01
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 #
 # Why a separate script, and why copies.
@@ -14,7 +14,7 @@
 # Pointing root's config at such a clone would be a privilege escalation: any
 # process running as that user could append a line to root's .bashrc and own
 # root on the next `sudo -i`. Copies cannot be edited by a non-root user, and a
-# static root config is the right behaviour anyway — root's shell should not
+# static root config is the right behavior anyway — root's shell should not
 # change because somebody pulled a repo.
 #
 # The cost is that copies do not track the repo. After changing the shell
@@ -102,6 +102,7 @@ copy "$DOTFILES_DIR/.config/bash/bash_profile" "$ROOT_HOME/.config/bash/bash_pro
 copy "$DOTFILES_DIR/.config/bash/bash_aliases" "$ROOT_HOME/.config/bash/bash_aliases"
 
 # Shared with zsh, though root never runs zsh.
+copy "$DOTFILES_DIR/.config/shell/env" "$ROOT_HOME/.config/shell/env"
 copy "$DOTFILES_DIR/.config/shell/aliases" "$ROOT_HOME/.config/shell/aliases"
 
 case "$(uname -s)" in

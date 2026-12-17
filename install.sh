@@ -1,390 +1,339 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: install.sh
-# Description: Cross-platform dotfiles installer. Detects the OS, bootstraps
-#              packages and tools via the matching os/ module, backs up
-#              existing configs, and symlinks dotfiles into place.
+# Description: Installs the dotfiles on RHEL 10 and Debian 13. What each tier
+#              installs and links is data, in linux/*.conf. macOS is handed to
+#              macos/install.sh.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 5.0
+# Version: 6.0
 # =============================================================================
 
-# ──[ Bash Bootstrap ]──────────────────────────────────────────────────────────
-# macOS ships bash 3.2 which lacks associative arrays (declare -A) required by
-# the OS modules. Re-exec with Homebrew bash 4+ if present; install it if not.
-# On Linux bash is already 4+, so this block never runs there.
+# ──[ macOS Handoff ]───────────────────────────────────────────────────────────
+# Before the version guard: macOS ships bash 3.2, and that script upgrades it.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/macos/install.sh" "$@"
+fi
+
+# ──[ Bash Version Check ]──────────────────────────────────────────────────────
 if ((BASH_VERSINFO[0] < 4)); then
-  for _b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
-    [[ -x "$_b" ]] && exec "$_b" "$0" "$@"
-  done
-
-  printf "bash 3.x detected — installing Homebrew and bash 4+...\n"
-  if ! command -v brew >/dev/null 2>&1; then
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  fi
-  if [[ -x /opt/homebrew/bin/brew ]]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  elif [[ -x /usr/local/bin/brew ]]; then
-    eval "$(/usr/local/bin/brew shellenv)"
-  fi
-  brew install bash
-
-  for _b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
-    [[ -x "$_b" ]] && exec "$_b" "$0" "$@"
-  done
-
-  printf "install.sh: could not upgrade bash — install manually: brew install bash\n" >&2
+  printf "install.sh requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
   exit 1
 fi
 
-set -eo pipefail
+# -E so the ERR trap also fires for failures inside functions.
+set -Eeo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_DIR="$HOME/.local/share/dotfiles_backup/$(date +%Y%m%d_%H%M%S)"
+LPU_DIR="/usr/local/lib/dotfiles"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Installation failed. Aborting.\n" "$(FAILED)"' ERR
+trap 'printf "\n%s Installation failed at line %s. Aborting.\n" "$(FAILED)" "$LINENO" >&2' ERR
 
-# ──[ Timing ]──────────────────────────────────────────────────────────────────
-# -t reports how long each phase took. SECONDS is maintained by bash itself, so
-# this costs no subprocesses — it stays silent and free when the flag is off.
-_phase_mark=0
-
-phase() {
-  $TIMER || return 0
-  local now=$SECONDS
-  printf "%s %s — %ds (total %ds)\n" "$(PLUS)" "$1" "$((now - _phase_mark))" "$now"
-  _phase_mark=$now
+die() {
+  printf "%s %s\n" "$(FAILED)" "$1" >&2
+  exit 1
 }
 
-# ──[ OS Detection ]────────────────────────────────────────────────────────────
-case "$(uname -s)" in
-  Darwin) OS="darwin" ;;
-  Linux)  OS="linux"  ;;
-  *) printf "%s Unsupported OS: %s\n" "$(FAILED)" "$(uname -s)" >&2; exit 1 ;;
-esac
-
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-SKIP_PACKAGES=false
-UPDATE=false
-TIMER=false
-PROFILE="workstation"
-MINIMAL=false
+declare -A RANK=([minimal]=1 [server]=2 [workstation]=3)
+TIER=""
+LOGIN_SHELL="zsh"
+DRY_RUN=false
 
 usage() {
-  printf "Usage: install.sh [OPTIONS]\n"
+  printf "Usage: install.sh [TIER] [OPTIONS]\n"
+  printf "Tiers, each including the one before it:\n"
+  printf "  minimal         Shell, vim, tmux, git, curl and their configs\n"
+  printf "  server          minimal plus fzf, bat, ripgrep and friends (default)\n"
+  printf "  workstation     Not built yet\n"
   printf "Options:\n"
-  printf "  -h, --help            Show this help message\n"
-  printf "  -t, --timer           Report elapsed time per phase and a total\n"
-  printf "  --skip-packages       Skip package bootstrap (symlinks only)\n"
-  printf "  --update              Re-fetch bootstrapped tools from upstream (Linux)\n"
-  printf "  --server              Server profile: vim rather than nvim-arpa, no\n"
-  printf "                        toolchain. Default is a workstation.\n"
-  printf "  --minimal             Distro packages only — skip everything fetched from\n"
-  printf "                        upstream. Default installs the full set.\n"
+  printf "  --bash          Make bash the login shell and skip zsh\n"
+  printf "  -n, --dry-run   Show what would change without changing anything\n"
+  printf "  -h, --help      Show this help message\n"
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-  -h | --help) usage; exit 0 ;;
-  -t | --timer)    TIMER=true ;;
-  --skip-packages) SKIP_PACKAGES=true ;;
-  --update)        UPDATE=true ;;
-  --server)        PROFILE="server" ;;
-  --minimal)       MINIMAL=true ;;
-  *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+    minimal | server | workstation)
+      [[ -z "$TIER" ]] || die "Pick one tier, not both $TIER and $1"
+      TIER="$1"
+      ;;
+    --bash) LOGIN_SHELL="bash" ;;
+    -n | --dry-run) DRY_RUN=true ;;
+    -h | --help) usage; exit 0 ;;
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
   esac
   shift
 done
+TIER="${TIER:-server}"
 
-# ──[ Profile and Tier ]────────────────────────────────────────────────────────
-# Two independent axes, both defaulting to the fuller option:
-#
-#   profile  workstation (default) — nvim-arpa, needs nvim 0.12
-#            server     --server   — vim with syntax on, nothing to compile
-#   tier     full        (default) — distro packages plus upstream fetches
-#            minimal    --minimal  — distro packages only
-#
-# Flags rather than a prompt, so the result is identical whether a human, a
-# playbook or cron ran it. --minimal needs no interaction with --server: it
-# skips the nvim 0.12 fetch, and setup_nvim's version gate then falls back to
-# init.vim on its own.
-printf "%s Profile: %s (%s)\n" "$(BANNER)" "$PROFILE" \
-  "$($MINIMAL && echo "distro packages only" || echo "full")"
-export PROFILE MINIMAL
+# ──[ Preconditions ]───────────────────────────────────────────────────────────
+# Everything that can refuse to run does so here, before the first change.
+detect_distro || exit 1
+[[ "$TIER" != "workstation" ]] || die "The workstation tier is not built yet. Use server."
+((EUID != 0)) || die "Run this as your own user. For root's config: sudo ./root-setup.sh"
 
-# ──[ Privileged Session Caching ]──────────────────────────────────────────────
-cache_sudo
+# ──[ Helpers ]─────────────────────────────────────────────────────────────────
+run() {
+  if $DRY_RUN; then
+    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
+  else
+    "$@"
+  fi
+}
 
-# ──[ Backup Function ]─────────────────────────────────────────────────────────
+# Reports a finished change. Silent in a dry run, where nothing was finished.
+ok() {
+  if $DRY_RUN; then return 0; fi
+  # shellcheck disable=SC2059  # the format string comes from the callers below
+  printf "%s $1\n" "$(COMPLETE)" "${@:2}"
+}
+
+# Asked for on first use, so a run with nothing to install needs no password.
+SUDO_READY=false
+need_sudo() {
+  if $DRY_RUN || $SUDO_READY; then return 0; fi
+  cache_sudo
+  SUDO_READY=true
+}
+
+table() {
+  grep -vE '^[[:space:]]*(#|$)' "$DOTFILES_DIR/linux/$1.conf"
+}
+
+# True when a table row applies to the chosen tier and shell.
+wants() {
+  local tier="$1" shell="$2"
+  ((RANK[$tier] <= RANK[$TIER])) && [[ "$shell" == "any" || "$shell" == "$LOGIN_SHELL" ]]
+}
+
+# ──[ Links ]───────────────────────────────────────────────────────────────────
+declare -A WANTED=()
+LINKS_CURRENT=0
+
+# Moves the file aside under its path relative to $HOME, so git/config and
+# ssh/config cannot overwrite each other and uninstall.sh knows where it goes.
 backup() {
   local target="$1"
-  if [[ -e "$target" && ! -L "$target" ]]; then
-    mkdir -p "$BACKUP_DIR"
-    cp -r "$target" "$BACKUP_DIR/"
-    printf "%s Backed up %s\n" "$(PLUS)" "$target"
-  fi
+  local dest="$BACKUP_DIR/${target#"$HOME"/}"
+  run mkdir -p "$(dirname "$dest")"
+  run mv "$target" "$dest"
+  ok "Backed up ~/%s" "${target#"$HOME"/}"
 }
 
-# ──[ Symlink Function ]────────────────────────────────────────────────────────
 link() {
-  local src="$1"
-  local dst="$2"
+  local src="$1" dst="$2"
+  WANTED["$dst"]=1
   if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
-    printf "%s Already linked %s\n" "$(COMPLETE)" "$dst"
-    return
+    LINKS_CURRENT=$((LINKS_CURRENT + 1))
+    return 0
   fi
-  backup "$dst"
-  ln -sf "$src" "$dst"
-  printf "%s Linked %s\n" "$(COMPLETE)" "$dst"
+  if [[ -e "$dst" && ! -L "$dst" ]]; then
+    backup "$dst"
+  fi
+  run mkdir -p "$(dirname "$dst")"
+  # -n: without it, replacing a link to a directory creates the new link inside
+  # that directory and leaves the old one in place.
+  run ln -sfn "$src" "$dst"
+  ok "Linked ~/%s" "${dst#"$HOME"/}"
 }
 
-# ──[ OS Module ]───────────────────────────────────────────────────────────────
-# Defines os_bootstrap, os_link, os_post for the detected platform.
-# shellcheck source=/dev/null
-source "$DOTFILES_DIR/os/$OS.sh"
+link_configs() {
+  local tier shell src dst
+  while read -r tier shell src dst; do
+    if wants "$tier" "$shell"; then
+      link "$DOTFILES_DIR/$src" "$HOME/$dst"
+    fi
+  done < <(table links)
+}
 
-# ──[ Shared: Zsh Plugins ]─────────────────────────────────────────────────────
-bootstrap_zsh_plugins() {
-  local plugins_dir="$HOME/.config/zsh/plugins"
-  mkdir -p "$plugins_dir"
+# Removes links into this repo that the chosen tier and shell do not use, such
+# as those left by an earlier version or a larger tier. Only links are removed.
+prune_links() {
+  local dst
+  while IFS= read -r dst; do
+    [[ -z "${WANTED[$dst]:-}" ]] || continue
+    run rm "$dst"
+    ok "Removed unused link ~/%s" "${dst#"$HOME"/}"
+  done < <(find "$HOME" -maxdepth 5 \
+    \( -path "$DOTFILES_DIR" -o -path "$HOME/.cache" -o -path "$HOME/.local/share" \) -prune \
+    -o -type l -path "$HOME/.*" -lname "$DOTFILES_DIR/*" -print 2>/dev/null || true)
+}
 
-  declare -A PLUGINS=(
-    [zsh-autosuggestions]="https://github.com/zsh-users/zsh-autosuggestions"
-    [zsh-completions]="https://github.com/zsh-users/zsh-completions"
-    [zsh-history-substring-search]="https://github.com/zsh-users/zsh-history-substring-search"
-    [fast-syntax-highlighting]="https://github.com/zdharma-continuum/fast-syntax-highlighting"
-  )
+install_ssh_config() {
+  local src="$DOTFILES_DIR/.ssh/config" dst="$HOME/.ssh/config"
+  if cmp -s "$src" "$dst"; then return 0; fi
+  if [[ -e "$dst" || -L "$dst" ]]; then
+    backup "$dst"
+  fi
+  run install -d -m 700 "$HOME/.ssh"
+  run install -m 600 "$src" "$dst"
+  ok "Installed ~/.ssh/config"
+}
 
-  local plugin
-  for plugin in "${!PLUGINS[@]}"; do
-    if [[ -d "${plugins_dir}/${plugin}" ]]; then
-      if $UPDATE; then
-        printf "%s Updating %s...\n" "$(PLUS)" "$plugin"
-        git -C "${plugins_dir}/${plugin}" pull --ff-only
-        printf "%s %s updated\n" "$(COMPLETE)" "$plugin"
-      else
-        printf "%s %s already installed\n" "$(COMPLETE)" "$plugin"
-      fi
-    else
-      printf "%s Installing %s...\n" "$(PLUS)" "$plugin"
-      git clone --depth 1 "${PLUGINS[$plugin]}" "${plugins_dir}/${plugin}"
-      printf "%s %s installed\n" "$(COMPLETE)" "$plugin"
+# ──[ Packages ]────────────────────────────────────────────────────────────────
+pkg_installed() {
+  local state
+  case "$DISTRO" in
+    # whatprovides, so curl-minimal counts as curl.
+    rhel) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+    # Not dpkg -s: it also succeeds for a package that was removed but still has
+    # its config files.
+    debian)
+      state="$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null || true)"
+      [[ "$state" == "installed" ]]
+      ;;
+  esac
+}
+
+enable_epel() {
+  if rpm -q epel-release >/dev/null 2>&1; then return 0; fi
+  printf "%s Enabling EPEL\n" "$(PLUS)"
+  # RHEL does not carry epel-release in its own repos.
+  run $SUDO dnf install -y \
+    "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${DISTRO_VERSION}.noarch.rpm" \
+    || return 1
+  # EPEL recommends CodeReady Builder, but nothing in packages.conf needs it.
+  run $SUDO subscription-manager repos \
+    --enable "codeready-builder-for-rhel-${DISTRO_VERSION}-$(uname -m)-rpms" \
+    || printf "%s Could not enable CodeReady Builder, continuing\n" "$(PLUS)"
+}
+
+# Failures are returned explicitly: this is called with ||, which turns off
+# set -e for everything inside.
+install_packages() {
+  local tier shell tool rhel debian pkg needs_epel=false
+  local -a missing=() unsupported=()
+
+  while read -r tier shell tool rhel debian; do
+    wants "$tier" "$shell" || continue
+    case "$DISTRO" in
+      rhel)   pkg="$rhel" ;;
+      debian) pkg="$debian" ;;
+    esac
+    if [[ "$pkg" == "-" ]]; then
+      unsupported+=("$tool")
+      continue
+    fi
+    if pkg_installed "${pkg#epel:}"; then continue; fi
+    if [[ "$pkg" == epel:* ]]; then needs_epel=true; fi
+    missing+=("${pkg#epel:}")
+  done < <(table packages)
+
+  if ((${#unsupported[@]} > 0)); then
+    printf "%s Not supported on %s %s, skipping: %s\n" \
+      "$(PLUS)" "$DISTRO" "$DISTRO_VERSION" "${unsupported[*]}"
+  fi
+  if ((${#missing[@]} == 0)); then
+    printf "%s All packages already installed\n" "$(COMPLETE)"
+    return 0
+  fi
+
+  printf "%s Installing: %s\n" "$(PLUS)" "${missing[*]}"
+  need_sudo
+  case "$DISTRO" in
+    rhel)
+      if $needs_epel; then enable_epel || return 1; fi
+      run $SUDO dnf install -y --setopt=install_weak_deps=False "${missing[@]}" || return 1
+      ;;
+    debian)
+      run $SUDO apt-get update || return 1
+      run $SUDO env DEBIAN_FRONTEND=noninteractive \
+        apt-get install -y --no-install-recommends "${missing[@]}" || return 1
+      ;;
+  esac
+  ok "Packages installed"
+}
+
+# Debian renames two binaries to avoid clashes with other packages. The configs
+# use the upstream names.
+link_debian_names() {
+  local pair
+  for pair in batcat:bat fdfind:fd; do
+    if [[ -x "/usr/bin/${pair%:*}" ]]; then
+      link "/usr/bin/${pair%:*}" "$HOME/.local/bin/${pair#*:}"
     fi
   done
 }
 
-# ──[ Shared: tmux Plugins ]────────────────────────────────────────────────────
-# tmux.conf ends with `run ~/.config/tmux/plugins/tokyo-night-tmux/...`. Without
-# the clone that line silently fails and the status bar falls back to default.
-bootstrap_tmux_plugins() {
-  local plugins_dir="$HOME/.config/tmux/plugins"
-  mkdir -p "$plugins_dir"
-
-  declare -A TMUX_PLUGINS=(
-    [tokyo-night-tmux]="https://github.com/janoamaral/tokyo-night-tmux"
-  )
-
-  local plugin
-  for plugin in "${!TMUX_PLUGINS[@]}"; do
-    if [[ -d "${plugins_dir}/${plugin}" ]]; then
-      if $UPDATE; then
-        printf "%s Updating %s...\n" "$(PLUS)" "$plugin"
-        git -C "${plugins_dir}/${plugin}" pull --ff-only
-        printf "%s %s updated\n" "$(COMPLETE)" "$plugin"
-      else
-        printf "%s %s already installed\n" "$(COMPLETE)" "$plugin"
-      fi
-    else
-      printf "%s Installing %s...\n" "$(PLUS)" "$plugin"
-      git clone --depth 1 "${TMUX_PLUGINS[$plugin]}" "${plugins_dir}/${plugin}"
-      printf "%s %s installed\n" "$(COMPLETE)" "$plugin"
-    fi
-  done
+# ──[ lpu ]─────────────────────────────────────────────────────────────────────
+# Copied and owned by root. A link into the clone would let anything running as
+# this user change what the next `sudo lpu` executes.
+install_lpu() {
+  if cmp -s "$DOTFILES_DIR/lpu" "$LPU_DIR/lpu" &&
+    cmp -s "$DOTFILES_DIR/lib.sh" "$LPU_DIR/lib.sh" &&
+    [[ "$(readlink -f /usr/local/bin/lpu)" == "$LPU_DIR/lpu" ]]; then
+    return 0
+  fi
+  need_sudo
+  run $SUDO install -d -m 755 "$LPU_DIR"
+  run $SUDO install -m 755 "$DOTFILES_DIR/lpu" "$LPU_DIR/lpu"
+  run $SUDO install -m 644 "$DOTFILES_DIR/lib.sh" "$LPU_DIR/lib.sh"
+  run $SUDO ln -sfn "$LPU_DIR/lpu" /usr/local/bin/lpu
+  ok "Installed lpu"
 }
 
-# ──[ Shared: Neovim ]──────────────────────────────────────────────────────────
-setup_nvim() {
-  # nvim-arpa is the workstation config and needs nvim 0.12 for vim.pack and
-  # vim.lsp.config. init.vim is the zero-dependency fallback, used for the
-  # server profile and for anything older than 0.12: RHEL's nvim, containers,
-  # a box with no network.
-  local init_vim_src="$DOTFILES_DIR/.config/nvim/init.vim"
-  local nvim_config_dir="$HOME/.config/nvim"
-  local nvim_repo="https://codeberg.org/arpatek/nvim-arpa"
+# ──[ Login Shell ]─────────────────────────────────────────────────────────────
+set_login_shell() {
+  local user current wanted
+  # id and passwd, not $USER and $SHELL: the first is unset in containers, the
+  # second still holds the old value after a change.
+  user="$(id -un)"
+  current="$(awk -F: -v u="$user" '$1 == u { print $7 }' /etc/passwd)"
+  case "$LOGIN_SHELL" in
+    zsh)  wanted="/usr/bin/zsh" ;;
+    bash) wanted="/bin/bash" ;;
+  esac
 
-  link_fallback() {
-    mkdir -p "$nvim_config_dir"
-    link "$init_vim_src" "$nvim_config_dir/init.vim"
-  }
-
-  if ! command -v nvim >/dev/null 2>&1; then
-    printf "%s nvim not found — skipping\n" "$(PLUS)"
-    return
+  if [[ -z "$current" ]]; then
+    printf "%s %s is not a local account, leaving its login shell alone\n" "$(PLUS)" "$user"
+    return 0
   fi
-
-  # Server profile stops here. vim is the editor on a box that is SSHed into,
-  # and ~/.vim/vimrc is linked unconditionally further down, so it already has
-  # syntax highlighting, 4-space indent and persistent undo. nvim gets the
-  # fallback only so it behaves consistently if something invokes $EDITOR.
-  if [[ "${PROFILE:-workstation}" == "server" ]]; then
-    printf "%s server profile — linking init.vim, skipping nvim-arpa\n" "$(PLUS)"
-    link_fallback
-    return
+  # Compared resolved: /bin and /usr/bin are the same directory on both distros.
+  if [[ "$(readlink -f "$current")" == "$(readlink -f "$wanted")" ]]; then return 0; fi
+  if ! $DRY_RUN && [[ ! -x "$wanted" ]]; then
+    die "$wanted is missing, so the login shell stays $current"
   fi
-
-  local nvim_ver nvim_minor
-  # || true — grep exits 1 when it matches nothing, and under pipefail that
-  # would abort the whole installer on a version string we simply can't parse.
-  nvim_ver=$(nvim --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) || true
-
-  if [[ -z "$nvim_ver" ]]; then
-    printf "%s Could not read nvim version — linking init.vim fallback\n" "$(PLUS)"
-    link_fallback
-    return
-  fi
-
-  nvim_minor=$(printf "%s" "$nvim_ver" | cut -d. -f2)
-
-  # nvim-arpa requires vim.pack, which landed in 0.12
-  if ((nvim_minor < 12)); then
-    printf "%s nvim %s < 0.12 — linking init.vim fallback\n" "$(PLUS)" "$nvim_ver"
-    link_fallback
-    return
-  fi
-
-  # Already our config: pull instead of re-cloning, so this is idempotent.
-  if [[ -d "$nvim_config_dir/.git" ]]; then
-    if git -C "$nvim_config_dir" remote get-url origin 2>/dev/null | grep -q "nvim-arpa"; then
-      printf "%s Updating nvim-arpa...\n" "$(PLUS)"
-      if git -C "$nvim_config_dir" pull --ff-only --quiet 2>/dev/null; then
-        printf "%s nvim-arpa up to date\n" "$(COMPLETE)"
-      else
-        printf "%s nvim-arpa has local changes or diverged — leaving it alone\n" "$(PLUS)"
-      fi
-      return
-    fi
-    printf "%s ~/.config/nvim is a different repo — leaving it alone\n" "$(PLUS)"
-    return
-  fi
-
-  if [[ -d "$nvim_config_dir" && -n "$(ls -A "$nvim_config_dir" 2>/dev/null)" ]]; then
-    printf "%s ~/.config/nvim already populated — skipping nvim-arpa install\n" "$(PLUS)"
-    return
-  fi
-
-  printf "%s Installing nvim-arpa...\n" "$(PLUS)"
-  if git clone --depth 1 "$nvim_repo" "$nvim_config_dir" 2>/dev/null; then
-    printf "%s nvim-arpa installed — open nvim to fetch plugins and parsers\n" "$(COMPLETE)"
-  else
-    printf "%s Clone failed (no network?) — linking init.vim fallback\n" "$(PLUS)"
-    link_fallback
-  fi
+  need_sudo
+  run $SUDO usermod --shell "$wanted" "$user"
+  ok "Login shell set to %s" "$wanted"
 }
 
-# ──[ Installation ]────────────────────────────────────────────────────────────
-printf "%s Starting Dotfiles Installation (%s)\n" "$(BANNER)" "$OS"
-sleep 1
+# ──[ Main ]────────────────────────────────────────────────────────────────────
+printf "%s Installing the %s tier on %s %s with %s\n" \
+  "$(BANNER)" "$TIER" "$DISTRO" "$DISTRO_VERSION" "$LOGIN_SHELL"
 
-if ! $SKIP_PACKAGES; then
-  printf "%s Bootstrapping Dependencies\n" "$(BANNER)"
-  sleep 0.5
-  os_bootstrap
-  bootstrap_zsh_plugins
-  phase "zsh plugins"
-  bootstrap_tmux_plugins
-  phase "tmux plugins"
-  printf "\n"
+# Configs first. Every one of them checks for a tool before using it, so a
+# failed download still leaves a working shell.
+printf "%s Configs\n" "$(BANNER)"
+link_configs
+install_ssh_config
+
+printf "%s Packages\n" "$(BANNER)"
+install_packages ||
+  die "Packages failed, but the configs are in place. Fix the error above and run this again."
+if [[ "$DISTRO" == "debian" ]]; then link_debian_names; fi
+prune_links
+if ((LINKS_CURRENT > 0)); then
+  printf "%s %d links already in place\n" "$(COMPLETE)" "$LINKS_CURRENT"
 fi
 
-printf "%s Creating Directories\n" "$(BANNER)"
-sleep 0.5
-mkdir -p "$HOME"/.config/{zsh,git,tmux,lazygit,fastfetch,ghostty,kube,npm}
-mkdir -p "$HOME"/.cache/{kube,npm}
-mkdir -p "$HOME/.vim" "$HOME/.ssh"
-printf "%s Directories ready\n\n" "$(COMPLETE)"
-phase "directories"
+printf "%s System\n" "$(BANNER)"
+if ((RANK[$TIER] >= RANK[server])); then install_lpu; fi
+set_login_shell
 
-printf "%s Symlinking Dotfiles\n" "$(BANNER)"
-sleep 0.5
-link "$DOTFILES_DIR/.zshenv"                         "$HOME/.zshenv"
-link "$DOTFILES_DIR/.config/zsh/.zshrc"              "$HOME/.config/zsh/.zshrc"
-link "$DOTFILES_DIR/.config/zsh/.zprofile"           "$HOME/.config/zsh/.zprofile"
-link "$DOTFILES_DIR/.config/zsh/.zsh_aliases"        "$HOME/.config/zsh/.zsh_aliases"
-link "$DOTFILES_DIR/.config/zsh/os.d"                "$HOME/.config/zsh/os.d"
-link "$DOTFILES_DIR/.config/git/config"              "$HOME/.config/git/config"
-link "$DOTFILES_DIR/.config/git/commit-template"     "$HOME/.config/git/commit-template"
-link "$DOTFILES_DIR/.config/vim/vimrc"               "$HOME/.vim/vimrc"
-
-# Shared by both shells. Linked on every profile.
-mkdir -p "$HOME/.config/shell" "$HOME/.config/bash/os.d"
-link "$DOTFILES_DIR/.config/shell/aliases"           "$HOME/.config/shell/aliases"
-# Directory link, matching how .config/zsh/os.d is handled: new per-OS files
-# appear without touching the installer.
-link "$DOTFILES_DIR/.config/shell/os.d"              "$HOME/.config/shell/os.d"
-
-# bash is linked unconditionally even on a workstation: it is the fallback shell
-# on every box, and the stubs at ~/.bashrc and ~/.bash_profile cannot be moved
-# because bash has no ZDOTDIR equivalent. Only the login shell follows the
-# profile, in os_post.
-link "$DOTFILES_DIR/.config/bash/bashrc"             "$HOME/.config/bash/bashrc"
-link "$DOTFILES_DIR/.config/bash/bash_profile"       "$HOME/.config/bash/bash_profile"
-link "$DOTFILES_DIR/.config/bash/bash_aliases"       "$HOME/.config/bash/bash_aliases"
-link "$DOTFILES_DIR/.bashrc"                         "$HOME/.bashrc"
-link "$DOTFILES_DIR/.bash_profile"                   "$HOME/.bash_profile"
-link "$DOTFILES_DIR/.config/tmux/tmux.conf"          "$HOME/.config/tmux/tmux.conf"
-link "$DOTFILES_DIR/.config/tmux/scripts"            "$HOME/.config/tmux/scripts"
-link "$DOTFILES_DIR/.config/starship.toml"           "$HOME/.config/starship.toml"
-link "$DOTFILES_DIR/.editorconfig"                   "$HOME/.editorconfig"
-link "$DOTFILES_DIR/.config/curlrc"                  "$HOME/.config/curlrc"
-link "$DOTFILES_DIR/.config/lazygit/config.yml"      "$HOME/.config/lazygit/config.yml"
-# fastfetch reads config.jsonc by name, so the variant is chosen at link time
-# rather than through a wrapper — bare `fastfetch` then does the right thing.
-if is_headless; then
-  link "$DOTFILES_DIR/.config/fastfetch/config-headless.jsonc" "$HOME/.config/fastfetch/config.jsonc"
+if [[ -d "$BACKUP_DIR" ]]; then
+  printf "%s Replaced files are in %s\n" "$(PLUS)" "$BACKUP_DIR"
+fi
+if $DRY_RUN; then
+  printf "%s Dry run finished. Nothing was changed.\n" "$(COMPLETE)"
 else
-  link "$DOTFILES_DIR/.config/fastfetch/config.jsonc"          "$HOME/.config/fastfetch/config.jsonc"
+  printf "%s Done. Log in again, or run: exec %s -l\n" "$(LAMBDA)" "$LOGIN_SHELL"
 fi
-link "$DOTFILES_DIR/.config/ghostty/config"          "$HOME/.config/ghostty/config"
-phase "symlinks"
-printf "\n"
-
-setup_nvim
-phase "nvim"
-printf "\n"
-
-printf "%s Installing OS-specific Configs\n" "$(BANNER)"
-sleep 0.5
-os_link
-phase "os-specific configs"
-printf "\n"
-
-printf "%s Installing SSH Config\n" "$(BANNER)"
-sleep 0.5
-# Copied, not linked: portal-22 writes into this file, and a symlink would mean
-# it edits the repo. The copy used to destroy portal-22's appended Host * block,
-# which was the only thing supplying a default identity under IdentitiesOnly.
-# The template now carries `IdentityFile ~/.ssh/%L.key` itself, so there is
-# nothing left to preserve — %L is the short local hostname, which is exactly
-# what portal-22 names a --glob key.
-cp "$DOTFILES_DIR/.ssh/config" "$HOME/.ssh/config"
-chmod 600 "$HOME/.ssh/config"
-printf "%s SSH config installed\n\n" "$(COMPLETE)"
-
-os_post
-phase "post-install"
-printf "\n"
-
-printf "%s Installation Complete\n" "$(COMPLETE)"
-# if/fi, not `$TIMER && ...` — the latter returns 1 when the flag is off and
-# set -e would abort the script here, right before the shell handoff.
-if $TIMER; then
-  printf "%s Total elapsed: %dm %02ds\n" "$(COMPLETE)" "$((SECONDS / 60))" "$((SECONDS % 60))"
-fi
-[[ -d "$BACKUP_DIR" ]] && printf "%s Backups saved to %s\n" "$(PLUS)" "$BACKUP_DIR"
-printf "%s Deployment complete. Entering the shell.\n" "$(LAMBDA)"
-exec zsh

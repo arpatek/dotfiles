@@ -12,7 +12,25 @@
 # 027 rather than 077 deliberately — 077 denies the group too, which breaks the
 # common case of a file meant for a service account in a shared group. Tighten to
 # 077 if no box here ever needs group access.
-umask 027
+#
+# Root is set back to 022, because services read config that root writes to /etc.
+# It has to be explicit: sudo -i hands the caller's 027 on to root's shell.
+if [ "$(id -u)" -eq 0 ]; then
+    umask 022
+else
+    umask 027
+fi
+
+# ──[ Editor ]──────────────────────────────────────────────────────────────────
+# First one installed: nvim on a workstation, vim on a server. git reads these
+# too, so neither is hardcoded in its config.
+for _editor in nvim vim vi; do
+    if command -v "$_editor" >/dev/null 2>&1; then
+        export EDITOR="$_editor" VISUAL="$_editor"
+        break
+    fi
+done
+unset _editor
 
 # ──[ Pager and Man ]───────────────────────────────────────────────────────────
 export LESS='-R'

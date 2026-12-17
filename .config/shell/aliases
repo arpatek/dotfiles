@@ -50,5 +50,3 @@ alias reboot='sudo reboot'
 # A function, not an alias, so it works identically in both shells.
 ssh() { TERM=xterm-256color command ssh "$@"; }
 alias pi='ssh netrunner'
-alias rhel='ssh rhel-0'
-alias dev='ssh ubuntu-0'

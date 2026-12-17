@@ -3,6 +3,11 @@
 # │ Login shells. Builds PATH after macOS path_helper runs.      │
 # └──────────────────────────────────────────────────────────────┘
 
+# ──[ PATH Uniqueness Guard ]───────────────────────────────────────────────────
+# -U collapses duplicate path entries: later prepends replace, never stack. Set
+# here rather than in .zshenv, which nested shells such as tmux panes skip.
+typeset -U path fpath
+
 # ──[ Homebrew (macOS) ]────────────────────────────────────────────────────────
 # Must run before the PATH block. Apple Silicon uses /opt/homebrew; Intel /usr/local.
 if [[ "$OSTYPE" == darwin* ]]; then
@@ -14,7 +19,7 @@ if [[ "$OSTYPE" == darwin* ]]; then
 fi
 
 # ──[ PATH ]────────────────────────────────────────────────────────────────────
-# Prepend low-to-high priority; typeset -U (.zshenv) keeps entries deduped. Each
+# Prepend low-to-high priority; typeset -U (above) keeps entries deduped. Each
 # is dir-guarded, so tools absent on a given host are skipped cleanly.
 [ -d "/usr/local/bin" ]    && path=("/usr/local/bin" $path)
 [ -d "$HOME/bin" ]         && path=("$HOME/bin" $path)

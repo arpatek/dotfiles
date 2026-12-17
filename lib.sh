@@ -45,6 +45,28 @@ if ((EUID != 0)); then
   fi
 fi
 
+# ──[ Distro Detection ]────────────────────────────────────────────────────────
+# Sets DISTRO and DISTRO_VERSION, or explains why not and returns 1. Versions are
+# matched too, because linux/packages.conf was checked against these releases.
+#
+# os-release is sourced rather than grepped: it is shell syntax and the quoting
+# differs per distro (ID="rhel" but ID=debian). The subshell keeps its NAME and
+# VERSION out of the caller.
+detect_distro() {
+  if [[ ! -r /etc/os-release ]]; then
+    printf "%s Cannot identify this system: /etc/os-release is missing\n" "$(FAILED)" >&2
+    return 1
+  fi
+  # shellcheck source=/dev/null
+  read -r DISTRO DISTRO_VERSION < <(. /etc/os-release && printf "%s %s\n" "$ID" "${VERSION_ID%%.*}")
+  case "$DISTRO $DISTRO_VERSION" in
+    "rhel 10" | "debian 13") return 0 ;;
+  esac
+  printf "%s %s %s is not supported. Supported: rhel 10, debian 13\n" \
+    "$(FAILED)" "$DISTRO" "$DISTRO_VERSION" >&2
+  return 1
+}
+
 # ──[ Headless Detection ]──────────────────────────────────────────────────────
 # A headless box resolves none of the desktop fastfetch modules (GPU, DE, theme,
 # fonts), which collapses the text column and strands the padded logo below it.
@@ -84,5 +106,5 @@ cache_sudo() {
     sudo -n true
     sleep 60
     kill -0 "$$" || exit
-  done 2>/dev/null &
+  done </dev/null >/dev/null 2>&1 &
 }

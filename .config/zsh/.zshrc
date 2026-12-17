@@ -10,23 +10,44 @@
 [[ -o login ]] || source "$ZDOTDIR/.zprofile"
 
 # ──[ Plugins ]─────────────────────────────────────────────────────────────────
-# Plugins are cloned to ~/.config/zsh/plugins/ by install.sh — no manager needed.
+# Clones in ~/.config/zsh/plugins/ (macOS) win over distro packages (Debian).
+# Every plugin is optional: RHEL packages none of them.
+#
+# Sets REPLY to the plugin's file and leaves the sourcing to the caller. Sourced
+# inside a function, a plugin's plain `typeset` would create locals.
+_find_plugin() {
+  local dir
+  for dir in "$ZDOTDIR/plugins" /usr/share; do
+    REPLY="$dir/$1/$2"
+    [[ -r "$REPLY" ]] && return 0
+  done
+  return 1
+}
+
 # zsh-completions must be added to fpath before compinit runs.
-PLUGINS_DIR="$HOME/.config/zsh/plugins"
-fpath=("${PLUGINS_DIR}/zsh-completions/src" $fpath)
-source "${PLUGINS_DIR}/zsh-autosuggestions/zsh-autosuggestions.zsh"
+[[ -d "$ZDOTDIR/plugins/zsh-completions/src" ]] &&
+  fpath=("$ZDOTDIR/plugins/zsh-completions/src" $fpath)
+_find_plugin zsh-autosuggestions zsh-autosuggestions.zsh && source "$REPLY"
 
 # ──[ Completion System ]───────────────────────────────────────────────────────
 ZSH_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
 [[ -d "$ZSH_CACHE" ]] || mkdir -p "$ZSH_CACHE"
 autoload -Uz compinit
 # Rebuild the completion dump only if older than 24h; otherwise load from cache
-# with -C (skips the security check and full scan — ~100ms faster).
-if [[ -n ${ZSH_CACHE}/.zcompdump(#qN.mh+24) ]]; then
-    compinit -d "${ZSH_CACHE}/.zcompdump"
+# with -C, which skips the security check and full scan.
+#
+# The glob runs in an array assignment because [[ ]] does not expand globs
+# without EXTENDED_GLOB, which made this test always true. The touch matters
+# too: compinit leaves a dump that is still valid alone, so its age would never
+# reset.
+_fresh_dump=("$ZSH_CACHE/.zcompdump"(N.mh-24))
+if ((${#_fresh_dump})); then
+    compinit -C -d "$ZSH_CACHE/.zcompdump"
 else
-    compinit -C -d "${ZSH_CACHE}/.zcompdump"
+    compinit -d "$ZSH_CACHE/.zcompdump"
+    touch "$ZSH_CACHE/.zcompdump"
 fi
+unset _fresh_dump
 zmodload zsh/complist
 
 zstyle ':completion:*' menu select
@@ -54,15 +75,29 @@ bindkey -e
 
 # ──[ History Substring Search ]────────────────────────────────────────────────
 # Type any part of a previous command, then Up/Down to cycle matches. Complements
-# the inline autosuggestion. Must load before fast-syntax-highlighting.
-source "${PLUGINS_DIR}/zsh-history-substring-search/zsh-history-substring-search.zsh"
-bindkey '^[[A' history-substring-search-up
-bindkey '^[[B' history-substring-search-down
+# the inline autosuggestion. Must load before syntax highlighting. Without the
+# plugin, zsh's own widgets match on the start of the line instead.
+if _find_plugin zsh-history-substring-search zsh-history-substring-search.zsh; then
+  source "$REPLY"
+  _up=history-substring-search-up _down=history-substring-search-down
+else
+  _up=up-line-or-beginning-search _down=down-line-or-beginning-search
+  autoload -Uz $_up $_down
+  zle -N $_up
+  zle -N $_down
+fi
+# Both arrow encodings: Debian's /etc/zsh/zshrc switches the terminal to
+# application mode, where the arrows send ^[O instead of ^[[.
+for _map in emacs viins; do
+  bindkey -M $_map '^[[A' $_up   '^[OA' $_up
+  bindkey -M $_map '^[[B' $_down '^[OB' $_down
+done
+unset _up _down _map
 
 # ──[ Vi Mode Toggle ]──────────────────────────────────────────────────────────
 # Emacs mode by default. Double Esc enters vi command mode; double Esc again
 # returns to emacs. Single Esc inside vi insert still goes to vi command (normal
-# vi behaviour). Starship's vimcmd_symbol updates on each toggle.
+# vi behavior). Starship's vimcmd_symbol updates on each toggle.
 _toggle_vi_mode() {
   if [[ "$KEYMAP" == vicmd ]] || [[ "$KEYMAP" == viins ]]; then
     bindkey -e
@@ -83,15 +118,19 @@ KEYTIMEOUT=5
 # ──[ Syntax Highlighting ]─────────────────────────────────────────────────────
 # Must load after all other plugins — it wraps zle widgets and will miss any
 # widgets registered after it loads.
-source "${PLUGINS_DIR}/fast-syntax-highlighting/fast-syntax-highlighting.plugin.zsh"
+if _find_plugin fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh ||
+  _find_plugin zsh-syntax-highlighting zsh-syntax-highlighting.zsh; then
+  source "$REPLY"
+fi
+unfunction _find_plugin
 
 # ──[ Fuzzy Finder (fzf) ]──────────────────────────────────────────────────────
 # Ctrl+R history · Ctrl+T files · Alt+C cd. Border style is set per-OS in os.d/.
-eval "$(fzf --zsh)"
+(($+commands[fzf])) && eval "$(fzf --zsh)"
 
 # ──[ Smart Directory Jump (zoxide) ]───────────────────────────────────────────
 # z <query> jumps to the most-frecent match; zi is an fzf picker.
-eval "$(zoxide init zsh)"
+(($+commands[zoxide])) && eval "$(zoxide init zsh)"
 
 # ──[ User Aliases ]────────────────────────────────────────────────────────────
 # Shared with bash; see .config/shell/aliases. Sourced first so a zsh-specific
@@ -100,7 +139,7 @@ eval "$(zoxide init zsh)"
 [[ -f "$ZDOTDIR/.zsh_aliases" ]] && source "$ZDOTDIR/.zsh_aliases"
 
 # ──[ Shared Environment ]──────────────────────────────────────────────────────
-# umask, pager, manpages and GPG_TTY, shared with bash. POSIX only, so both
+# Editor, umask, pager, manpages and GPG_TTY, shared with bash. POSIX only, so both
 # shells can read the same file. The MANPAGER reasoning lives there: bat does not
 # understand groff's backspace overstrike, so col strips it first, and
 # MANROFFOPT=-c forces the legacy format that col can actually strip.
@@ -122,15 +161,11 @@ setopt AUTO_CD    # type a directory name alone to cd into it
 setopt GLOB_DOTS  # include dotfiles in glob patterns without needing .*
 setopt NO_BEEP    # disable terminal bell on errors or no match
 
-# ──[ Python (pyenv) ]──────────────────────────────────────────────────────────
-# Interactive shell function + completions. PYENV_ROOT/bin is on PATH via .zprofile.
-command -v pyenv >/dev/null && eval "$(pyenv init -)"
-
 # ──[ Platform Module ]─────────────────────────────────────────────────────────
 # OS-specific interactive bits — keybinds, fzf border, OS aliases, and the prompt.
-# Starship init must run last, so each module ends with it.
+# The prompt must be set last, so each module ends with it.
 # The shared module carries the portable half and must run first: the zsh module
-# ends with starship init, which needs STARSHIP_CONFIG already exported.
+# ends with the prompt, and starship needs STARSHIP_CONFIG already exported.
 _shell_os_d="${XDG_CONFIG_HOME:-$HOME/.config}/shell/os.d"
 case "$OSTYPE" in
   darwin*)

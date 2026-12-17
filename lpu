@@ -1,228 +1,83 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: lpu
-# Description: Linux Package Updater – detects package manager and updates/
-#              upgrades system packages with visual feedback.
+# Description: Linux Package Updater. Updates, upgrades and cleans up with
+#              whichever package manager the system uses.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-02-26
-# Version: 1.2
+# Version: 2.0
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
 if ((BASH_VERSINFO[0] < 4)); then
-    printf "lpu requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
-    exit 1
+  printf "lpu requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
+  exit 1
 fi
 
-set -eo pipefail
-
-# ──[ Paths ]───────────────────────────────────────────────────────────────────
-# Resolve the real script location even when called through a symlink
-DOTFILES_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+set -Eeo pipefail
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
-source "$DOTFILES_DIR/lib.sh"
+# readlink -f, because /usr/local/bin/lpu is a link and lib.sh sits next to the
+# real file.
+# shellcheck source=/dev/null
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)"' ERR
+trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-VERSION="1.2"
+VERSION="2.0"
 DRY_RUN=false
 
 usage() {
-    printf "Usage: lpu [OPTIONS]\n"
-    printf "Options:\n"
-    printf "  -h, --help      Show this help message\n"
-    printf "  -V, --version   Show version\n"
-    printf "  -n, --dry-run   Print commands without executing them\n"
+  printf "Usage: lpu [OPTIONS]\n"
+  printf "Options:\n"
+  printf "  -h, --help      Show this help message\n"
+  printf "  -V, --version   Show version\n"
+  printf "  -n, --dry-run   Print commands without executing them\n"
 }
 
 while [[ $# -gt 0 ]]; do
-    case "$1" in
-    -h | --help)
-        usage
-        exit 0
-        ;;
-    -V | --version)
-        printf "lpu %s\n" "$VERSION"
-        exit 0
-        ;;
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    -V | --version) printf "lpu %s\n" "$VERSION"; exit 0 ;;
     -n | --dry-run) DRY_RUN=true ;;
-    *)
-        printf "Unknown option: %s\n" "$1" >&2
-        usage >&2
-        exit 1
-        ;;
-    esac
-    shift
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
 done
 
-# ──[ Dry-run Runner ]──────────────────────────────────────────────────────────
-run() {
-    if $DRY_RUN; then
-        printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
-    else
-        "$@"
-    fi
-}
-
-# ──[ Privileged Session Caching ]──────────────────────────────────────────────
-if ! $DRY_RUN; then
-    cache_sudo
-fi
-
-# ──[ Package Manager Detection ]───────────────────────────────────────────────
-printf "%s Initializing Update Sequence" "$(BANNER)"
-for _ in {1..3}; do
-    sleep 0.3
-    printf "."
-done
-printf "\n"
-
-printf "%s Checking Package Manager\n" "$(BANNER)"
-sleep 1
+# ──[ Package Managers ]────────────────────────────────────────────────────────
+# First match wins, so nala comes before the apt it wraps.
+declare -A STEPS=(
+  [nala]="update|full-upgrade -y|autoremove -y|clean"
+  [apt]="update|full-upgrade -y|autoremove -y|autoclean"
+  [dnf]="upgrade -y|autoremove -y"
+  [apk]="update|upgrade|cache clean"
+)
 
 PKG_MGR=""
-for pm in nala apt dnf pacman yum zypper apk xbps-install emerge pkg; do
-    if command -v "$pm" >/dev/null 2>&1; then
-        PKG_MGR="$pm"
-        break
-    fi
+for candidate in nala apt dnf apk; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    PKG_MGR="$candidate"
+    break
+  fi
 done
 
 if [[ -z "$PKG_MGR" ]]; then
-    printf "%s No Supported Package Manager Found\n" "$(FAILED)"
-    exit 1
+  printf "%s No supported package manager found\n" "$(FAILED)" >&2
+  exit 1
 fi
 
-# ──[ Linux Package Updater ]───────────────────────────────────────────────────
-case "$PKG_MGR" in
-nala)
-    printf "%s Package manager nala Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating Packages\n" "$(PLUS)"
-    run $SUDO nala update
-    sleep 1
-    printf "%s Upgrading Packages\n" "$(PLUS)"
-    run $SUDO nala full-upgrade -y
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO nala autoremove -y
-    run $SUDO nala clean
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-apt)
-    printf "%s Package manager apt Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating Packages\n" "$(PLUS)"
-    run $SUDO apt update
-    sleep 1
-    printf "%s Upgrading Packages\n" "$(PLUS)"
-    run $SUDO apt full-upgrade -y
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO apt autoremove -y
-    run $SUDO apt autoclean
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-dnf)
-    printf "%s Package manager dnf Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO dnf update -y
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO dnf autoremove -y
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-pacman)
-    printf "%s Package manager pacman Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO pacman -Syu --noconfirm
-    sleep 1
-    printf "%s Removing Orphaned Packages\n" "$(PLUS)"
-    if $DRY_RUN; then
-        printf "%s [dry-run] $SUDO pacman -Rns --noconfirm <orphans>\n" "$(PLUS)"
-    else
-        mapfile -t _orphans < <(pacman -Qtdq 2>/dev/null || true)
-        ((${#_orphans[@]} > 0)) && $SUDO pacman -Rns --noconfirm "${_orphans[@]}"
-    fi
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-yum)
-    printf "%s Package manager yum Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO yum update -y
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO yum autoremove -y
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-zypper)
-    printf "%s Package manager zypper Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO zypper refresh
-    run $SUDO zypper update -y
-    sleep 1
-    printf "%s Cleaning Cache\n" "$(PLUS)"
-    run $SUDO zypper clean
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-apk)
-    printf "%s Package manager apk Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO apk update
-    run $SUDO apk upgrade
-    sleep 1
-    printf "%s Cleaning Cache\n" "$(PLUS)"
-    run $SUDO apk cache clean
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-xbps-install)
-    printf "%s Package manager xbps Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO xbps-install -Su
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO xbps-remove -Oo
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-emerge)
-    printf "%s Package manager emerge Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Syncing & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO emerge --sync
-    run $SUDO emerge -uDN @world
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO emerge --depclean
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-pkg)
-    printf "%s Package manager pkg Found\n" "$(COMPLETE)"
-    sleep 1
-    printf "%s Updating & Upgrading Packages\n" "$(PLUS)"
-    run $SUDO pkg update
-    run $SUDO pkg upgrade -y
-    sleep 1
-    printf "%s Removing Unused Packages\n" "$(PLUS)"
-    run $SUDO pkg autoremove -y
-    sleep 1
-    printf "%s Update Complete\n" "$(COMPLETE)"
-    ;;
-esac
+# ──[ Main ]────────────────────────────────────────────────────────────────────
+printf "%s Updating with %s\n" "$(BANNER)" "$PKG_MGR"
+$DRY_RUN || cache_sudo
+
+IFS='|' read -ra steps <<<"${STEPS[$PKG_MGR]}"
+for step in "${steps[@]}"; do
+  printf "%s %s %s\n" "$(PLUS)" "$PKG_MGR" "$step"
+  # shellcheck disable=SC2086  # a step is a subcommand plus its flags
+  $DRY_RUN || $SUDO "$PKG_MGR" $step
+done
+
+printf "%s Update complete\n" "$(COMPLETE)"

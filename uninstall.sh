@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: uninstall.sh
-# Description: Cross-platform dotfiles uninstaller. Detects the OS, tears down
-#              packages, tools, and symlinks via the matching os/ module, and
-#              restores a clean system state.
+# Description: Removes what install.sh linked and puts the original files back.
+#              Packages and shell history stay. macOS is handed to
+#              macos/uninstall.sh after the prompt.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 5.0
+# Version: 6.0
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -15,192 +15,122 @@ if ((BASH_VERSINFO[0] < 4)); then
   exit 1
 fi
 
-# Uninstallers must be resilient — do NOT use set -e here. Individual failures
-# are logged and skipped so a broken step never leaves the shell unusable
-# (e.g. PATH gone after .zshrc is removed).
-set -o pipefail
+set -Eeo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP_ROOT="$HOME/.local/share/dotfiles_backup"
+LPU_DIR="/usr/local/lib/dotfiles"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
-# ──[ Privileged Session Caching ]──────────────────────────────────────────────
-cache_sudo
+# ──[ Error Trap ]──────────────────────────────────────────────────────────────
+trap 'printf "\n%s Uninstall failed at line %s. Run it again to continue.\n" "$(FAILED)" "$LINENO" >&2' ERR
 
-# ──[ OS Detection ]────────────────────────────────────────────────────────────
-case "$(uname -s)" in
-  Darwin) OS="darwin" ;;
-  Linux)  OS="linux"  ;;
-  *) printf "%s Unsupported OS: %s\n" "$(FAILED)" "$(uname -s)" >&2; exit 1 ;;
-esac
+# ──[ Argument Parsing ]────────────────────────────────────────────────────────
+ASSUME_YES=false
 
-# ──[ Helpers ]─────────────────────────────────────────────────────────────────
-ERRORS=0
-
-warn() {
-  printf "%s %s\n" "$(FAILED)" "$1" >&2
-  (( ERRORS++ )) || true
+usage() {
+  printf "Usage: uninstall.sh [OPTIONS]\n"
+  printf "Options:\n"
+  printf "  -y, --yes    Do not ask for confirmation\n"
+  printf "  -h, --help   Show this help message\n"
 }
 
-unlink_file() {
-  local target="$1"
-  if [[ -L "$target" ]]; then
-    rm "$target" && printf "%s Removed symlink %s\n" "$(COMPLETE)" "$target" \
-      || warn "Could not remove symlink $target"
-  else
-    printf "%s Skipped %s (not a symlink)\n" "$(PLUS)" "$target"
-  fi
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -y | --yes) ASSUME_YES=true ;;
+    -h | --help) usage; exit 0 ;;
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
+done
+
+if ! $ASSUME_YES && ! confirm "Remove the dotfiles and restore the original files?"; then
+  printf "%s Nothing was changed\n" "$(PLUS)"
+  exit 0
+fi
+
+# ──[ macOS Handoff ]───────────────────────────────────────────────────────────
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  exec "$DOTFILES_DIR/macos/uninstall.sh"
+fi
+
+if ((EUID == 0)); then
+  printf "%s Run this as the user who ran install.sh, not as root\n" "$(FAILED)" >&2
+  exit 1
+fi
+
+# ──[ Login Shell ]─────────────────────────────────────────────────────────────
+# First, so an interrupted run never leaves a login shell without its config.
+reset_login_shell() {
+  local user current
+  user="$(id -un)"
+  current="$(awk -F: -v u="$user" '$1 == u { print $7 }' /etc/passwd)"
+  if [[ "$current" != */zsh ]]; then return 0; fi
+  $SUDO usermod --shell /bin/bash "$user"
+  printf "%s Login shell set to /bin/bash\n" "$(COMPLETE)"
 }
 
-remove_dir() {
-  local target="$1"
-  local label="${2:-${target/#$HOME/\~}}"
-  if [[ -d "$target" ]]; then
-    rm -rf "$target" && printf "%s Removed %s\n" "$(COMPLETE)" "$label" \
-      || warn "Could not fully remove $label"
-  else
-    printf "%s Not found, skipping: %s\n" "$(PLUS)" "$label"
-  fi
-}
-
-remove_file() {
-  local target="$1"
-  local use_sudo="${2:-false}"
-  if [[ -f "$target" || -L "$target" ]]; then
-    if $use_sudo; then
-      $SUDO rm -f "$target" && printf "%s Removed %s\n" "$(COMPLETE)" "$target" \
-        || warn "Could not remove $target"
-    else
-      rm -f "$target" && printf "%s Removed %s\n" "$(COMPLETE)" "$target" \
-        || warn "Could not remove $target"
+# ──[ Configs ]─────────────────────────────────────────────────────────────────
+# Puts back the newest backup of a path, or the distro's default from /etc/skel.
+restore() {
+  local rel="$1" dir
+  while IFS= read -r dir; do
+    if [[ -e "$dir/$rel" ]]; then
+      cp -a "$dir/$rel" "$HOME/$rel"
+      printf "%s Restored ~/%s\n" "$(COMPLETE)" "$rel"
+      return 0
     fi
-  else
-    printf "%s Not found, skipping: %s\n" "$(PLUS)" "$target"
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -r)
+  if [[ -f "/etc/skel/$rel" ]]; then
+    cp "/etc/skel/$rel" "$HOME/$rel"
+    printf "%s Restored ~/%s from /etc/skel\n" "$(COMPLETE)" "$rel"
   fi
 }
 
-# ──[ Restore Backups ]─────────────────────────────────────────────────────────
-restore_backups() {
-  local backup_base="$HOME/.local/share/dotfiles_backup"
-  if [[ ! -d "$backup_base" ]]; then
-    printf "%s No backup directory found\n" "$(PLUS)"
-    return
-  fi
-
-  local latest
-  latest=$(ls -t "$backup_base" | head -1)
-  if [[ -z "$latest" ]]; then
-    printf "%s No backups found\n" "$(PLUS)"
-    return
-  fi
-
-  printf "%s Restoring from %s/%s\n" "$(BANNER)" "$backup_base" "$latest"
-  sleep 0.5
-  for file in "$backup_base/$latest"/.*  "$backup_base/$latest"/*; do
-    [[ -e "$file" ]] || continue
-    cp -r "$file" "$HOME/" && printf "%s Restored %s\n" "$(COMPLETE)" "$(basename "$file")" \
-      || warn "Could not restore $(basename "$file")"
-  done
+# The link is removed before the restore. Copying onto it would write through it
+# and overwrite the file in this repo.
+remove_links() {
+  local dst
+  while IFS= read -r dst; do
+    rm "$dst"
+    printf "%s Removed ~/%s\n" "$(COMPLETE)" "${dst#"$HOME"/}"
+    restore "${dst#"$HOME"/}"
+  done < <(find "$HOME" -maxdepth 5 \
+    \( -path "$DOTFILES_DIR" -o -path "$HOME/.cache" -o -path "$HOME/.local/share" \) -prune \
+    -o -type l -path "$HOME/.*" \
+    \( -lname "$DOTFILES_DIR/*" -o -lname /usr/bin/batcat -o -lname /usr/bin/fdfind \) \
+    -print 2>/dev/null || true)
 }
 
-# ──[ OS Module ]───────────────────────────────────────────────────────────────
-# Defines os_uninstall, os_uninstall_shell, and OS_UNINSTALL_SHELL.
-# shellcheck source=/dev/null
-source "$DOTFILES_DIR/os/$OS.sh"
+# Left alone if it was edited after the install.
+remove_ssh_config() {
+  if ! cmp -s "$DOTFILES_DIR/.ssh/config" "$HOME/.ssh/config"; then
+    printf "%s Keeping ~/.ssh/config, it differs from the repo's copy\n" "$(PLUS)"
+    return 0
+  fi
+  rm "$HOME/.ssh/config"
+  printf "%s Removed ~/.ssh/config\n" "$(COMPLETE)"
+  restore ".ssh/config"
+}
 
-# ──[ Uninstallation ]──────────────────────────────────────────────────────────
-# ORDER MATTERS: tools and data first, shell config and symlinks last —
-# removing shell configs early destroys PATH for the rest of the script.
-printf "%s Starting Dotfiles Uninstall (%s)\n" "$(BANNER)" "$OS"
-sleep 1
+# ──[ lpu ]─────────────────────────────────────────────────────────────────────
+remove_lpu() {
+  if [[ "$(readlink /usr/local/bin/lpu || true)" != "$LPU_DIR/lpu" ]]; then return 0; fi
+  $SUDO rm -f /usr/local/bin/lpu "$LPU_DIR/lpu" "$LPU_DIR/lib.sh"
+  $SUDO rmdir "$LPU_DIR"
+  printf "%s Removed lpu\n" "$(COMPLETE)"
+}
 
-# ── OS-specific: packages, tools, OS binaries and symlinks ──
-os_uninstall
-printf "\n"
+# ──[ Main ]────────────────────────────────────────────────────────────────────
+printf "%s Uninstalling\n" "$(BANNER)"
+reset_login_shell
+remove_links
+remove_ssh_config
+remove_lpu
 
-# ── Shared: plugin and data directories ──
-printf "%s Removing Zsh plugins\n" "$(BANNER)"
-remove_dir "$HOME/.config/zsh/plugins"
-printf "\n"
-
-printf "%s Removing tmux plugins\n" "$(BANNER)"
-remove_dir "$HOME/.config/tmux/plugins"
-printf "\n"
-
-printf "%s Removing Neovim config\n" "$(BANNER)"
-unlink_file "$HOME/.config/nvim/init.vim"
-remove_dir "$HOME/.config/nvim"
-remove_dir "$HOME/.local/share/nvim"
-remove_dir "$HOME/.local/state/nvim"
-remove_dir "$HOME/.cache/nvim"
-printf "\n"
-
-printf "%s Removing pyenv\n" "$(BANNER)"
-remove_dir "$HOME/.local/share/pyenv"
-printf "\n"
-
-printf "%s Removing SSH Config\n" "$(BANNER)"
-remove_file ~/.ssh/config
-printf "\n"
-
-# ── OS-specific: default shell / bash config restore ──
-os_uninstall_shell
-printf "\n"
-
-# ── Shared: dotfile symlinks — last, so PATH stays intact throughout ──
-printf "%s Removing Dotfile Symlinks\n" "$(BANNER)"
-unlink_file ~/.vim/vimrc
-unlink_file ~/.config/tmux/tmux.conf
-unlink_file ~/.config/tmux/scripts
-unlink_file ~/.config/git/config
-unlink_file ~/.config/git/commit-template
-unlink_file ~/.config/starship.toml
-unlink_file ~/.editorconfig
-unlink_file ~/.config/curlrc
-unlink_file ~/.config/lazygit/config.yml
-unlink_file ~/.config/zsh/.zsh_aliases
-unlink_file ~/.config/zsh/.zprofile
-unlink_file ~/.config/zsh/os.d
-
-# bash. The stubs at ~/.bashrc and ~/.bash_profile are symlinks, which
-# cleanup_bash_configs deliberately skips (it only archives real files), so they
-# have to be unlinked here or they survive as dangling links into a deleted repo.
-unlink_file ~/.bashrc
-unlink_file ~/.bash_profile
-unlink_file ~/.config/bash/bashrc
-unlink_file ~/.config/bash/bash_profile
-unlink_file ~/.config/bash/bash_aliases
-remove_dir "$HOME/.config/bash"
-
-# Shared by both shells.
-unlink_file ~/.config/shell/aliases
-unlink_file ~/.config/shell/os.d
-remove_dir "$HOME/.config/shell"
-
-# .zshrc and .zshenv removed last — removing them earlier kills PATH
-unlink_file ~/.config/zsh/.zshrc
-unlink_file ~/.zshenv
-remove_dir "$HOME/.config/zsh"
-printf "\n"
-sleep 1
-
-# ── Backups ──
-if confirm "Restore pre-install backups from ~/.local/share/dotfiles_backup?"; then
-  printf "\n"; restore_backups; printf "\n"
-fi
-
-if confirm "Delete ~/.local/share/dotfiles_backup?"; then
-  remove_dir "$HOME/.local/share/dotfiles_backup"
-  printf "\n"
-fi
-
-if (( ERRORS > 0 )); then
-  printf "%s Uninstall finished with %d warning(s) — check output above\n" \
-    "$(FAILED)" "$ERRORS"
-else
-  printf "%s Uninstall Complete — system restored to clean state\n" "$(COMPLETE)"
-fi
-
-exec "${OS_UNINSTALL_SHELL:-bash}"
+printf "%s Packages, shell history and %s were kept\n" "$(PLUS)" "$BACKUP_ROOT"
+printf "%s Done. Log in again, or run: exec bash -l\n" "$(LAMBDA)"

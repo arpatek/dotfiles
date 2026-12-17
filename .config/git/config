@@ -19,7 +19,6 @@
   last = log -1 HEAD
 
 [core]
-  editor = nvim
   autocrlf = input
   pager = less -R
 
@@ -43,9 +42,6 @@
 
 [diff]
   colorMoved = default
-
-[credential]
-  helper = store --file ~/.config/git/credentials
 
 [commit]
   gpgsign = false

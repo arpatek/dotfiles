@@ -10,6 +10,16 @@ alias grep='grep --color=auto'
 alias diff='diff --color=auto'
 alias ip='ip --color=auto'
 alias shutdown='sudo shutdown now'
+alias ports='ss -tulpn'           # lsof is not installed by default here
+
+# ──[ Listing ]─────────────────────────────────────────────────────────────────
+# Where eza is not packaged, the same names on plain ls.
+if ! command -v eza >/dev/null 2>&1; then
+    alias ls='ls -A --color=auto'
+    alias l='ls -F --color=auto'
+    alias ll='ls -lh --color=auto'
+    alias lll='ls -lhS --color=auto'
+fi
 
 # ──[ Prompt Selection ]────────────────────────────────────────────────────────
 # Exported here rather than in each shell's rc so both pick it up, and only on
