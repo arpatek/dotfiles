@@ -129,6 +129,7 @@ cask "iina"
 cask "keka"
 cask "utm"
 cask "etcher"
+cask "keepingyouawake"
 
 # ──[ Mac App Store ]───────────────────────────────────────────────────────────
 brew "mas"
