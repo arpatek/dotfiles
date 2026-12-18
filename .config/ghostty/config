@@ -79,7 +79,7 @@ macos-dock-drop-behavior = new-window
 # Tried non-native (`true`) to keep fullscreen on the AeroSpace workspace, but
 # it leaves a dead strip where the menu bar was and crops the bottom row. With
 # the Dock and menu bar auto-hidden, a zero-gap tiled window already fills the
-# display, so fullscreen is redundant — see os/darwin.sh.
+# display, so fullscreen is redundant — see macos/steps.sh.
 macos-non-native-fullscreen = false
 
 # Packages are managed by brew; mpu upgrades casks with --greedy. Letting

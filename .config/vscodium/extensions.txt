@@ -1,7 +1,7 @@
 # ┌──────────────────────────────────────────────────────────────┐
 # │ arpatek - VSCodium Extensions                                │
 # └──────────────────────────────────────────────────────────────┘
-# Restored by os/darwin.sh. Blank lines and # comments are ignored.
+# Restored by macos/steps.sh. Blank lines and # comments are ignored.
 # Re-export the installed set with:
 #   codium --list-extensions
 #

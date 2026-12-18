@@ -52,8 +52,9 @@ install_brewfile() {
   printf -v list "%s, " "${missing[@]}"
   printf "%s Installing: %s\n" "$(PLUS)" "${list%, }"
 
-  # Some casks run installers that ask for sudo partway through.
-  need_sudo
+  # Some casks run installers that ask for sudo partway through. Formulae never
+  # do, so a run that only adds formulae asks for no password.
+  if [[ "${missing[*]}" == *Cask* ]]; then need_sudo; fi
   run brew bundle install --no-upgrade --file="$brewfile" || return 1
   ok "Brewfile installed"
 }
@@ -142,14 +143,19 @@ apply_desktop_defaults() {
 # resolves to a current version. Only the missing ones: version 5 reinstalled
 # every one with --force on every run. IDs are compared without case, as
 # VSCodium compares them.
+#
+# What is installed comes from VSCodium's own index, not codium
+# --list-extensions, which writes logs and a device ID under ~/Library on every
+# call, dry runs included.
 install_vscodium_extensions() {
   local list="$DOTFILES_DIR/.config/vscodium/extensions.txt" ext
+  local index="$HOME/.vscode-oss/extensions/extensions.json"
   local -A installed=()
   if ! command -v codium >/dev/null 2>&1 || [[ ! -f "$list" ]]; then return 0; fi
 
   while IFS= read -r ext; do
     installed["${ext,,}"]=1
-  done < <(codium --list-extensions 2>/dev/null)
+  done < <(grep -o '"identifier":{"id":"[^"]*"' "$index" 2>/dev/null | cut -d'"' -f6)
 
   while read -r ext; do
     if [[ -z "$ext" || "$ext" == \#* ]]; then continue; fi

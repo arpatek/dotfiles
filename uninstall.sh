@@ -147,4 +147,8 @@ case "$OS" in
 esac
 
 printf "%s Packages, clones, shell history and %s were kept\n" "$(PLUS)" "$BACKUP_ROOT"
-printf "%s Done. Log in again, or run: exec bash -l\n" "$(LAMBDA)"
+# Linux was switched to bash above. macOS keeps zsh, now without this config.
+case "$OS" in
+  linux) printf "%s Done. Log in again, or run: exec bash -l\n" "$(LAMBDA)" ;;
+  macos) printf "%s Done. Log in again, or run: exec zsh -l\n" "$(LAMBDA)" ;;
+esac

@@ -11,7 +11,7 @@
 
 # ──[ Plugins ]─────────────────────────────────────────────────────────────────
 # Clones in ~/.config/zsh/plugins/ win over Homebrew (macOS), which wins over
-# distro packages (Debian). Every plugin is optional: RHEL has none of them.
+# distro packages (Debian, Fedora). Every plugin is optional: RHEL has none.
 #
 # Sets REPLY to the plugin's file and leaves the sourcing to the caller. Sourced
 # inside a function, a plugin's plain `typeset` would create locals.
