@@ -47,9 +47,6 @@ brew "yazi"
 brew "asciinema"
 brew "asciiquarium"
 
-# ──[ Network & Tunnels ]───────────────────────────────────────────────────────
-brew "mole"
-
 # ──[ Languages & Runtimes ]────────────────────────────────────────────────────
 brew "node"
 brew "deno"
@@ -130,6 +127,7 @@ cask "keka"
 cask "utm"
 cask "etcher"
 cask "keepingyouawake"
+brew "mole"              # Deep clean and optimize your Mac
 
 # ──[ Mac App Store ]───────────────────────────────────────────────────────────
 brew "mas"
