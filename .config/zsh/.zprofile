@@ -16,16 +16,23 @@ if [[ "$OSTYPE" == darwin* ]]; then
   elif [[ -x /usr/local/bin/brew ]]; then
     eval "$(/usr/local/bin/brew shellenv)"
   fi
+  # brew shellenv leaves PATH alone when Homebrew is already on it, and
+  # /etc/paths.d/homebrew puts it there, behind /usr/local/bin. With typeset -U
+  # this moves it to the front.
+  [[ -n "$HOMEBREW_PREFIX" ]] && path=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin" $path)
 fi
 
 # ──[ PATH ]────────────────────────────────────────────────────────────────────
 # Prepend low-to-high priority; typeset -U (above) keeps entries deduped. Each
 # is dir-guarded, so tools absent on a given host are skipped cleanly.
-[ -d "/usr/local/bin" ]    && path=("/usr/local/bin" $path)
+#
+# /usr/local/bin is appended: it is already on PATH everywhere, and prepending
+# it would put it ahead of Homebrew's bin on Apple Silicon. typeset -U keeps an
+# existing entry where it is.
+[ -d "/usr/local/bin" ]    && path=($path "/usr/local/bin")
 [ -d "$HOME/bin" ]         && path=("$HOME/bin" $path)
 [ -d "$HOME/.local/bin" ]  && path=("$HOME/.local/bin" $path)
 [ -d "$CARGO_HOME/bin" ]   && path=("$CARGO_HOME/bin" $path)
 [ -d "/usr/local/go/bin" ] && path=("/usr/local/go/bin" $path)
 [ -d "$HOME/go/bin" ]      && path=("$HOME/go/bin" $path)
-[ -d "$PYENV_ROOT/bin" ]   && path=("$PYENV_ROOT/bin" $path)
 export PATH

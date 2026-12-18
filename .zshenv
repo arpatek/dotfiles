@@ -12,7 +12,6 @@ export ZDOTDIR="$HOME/.config/zsh"
 # ──[ Tool Roots ]──────────────────────────────────────────────────────────────
 # Pure string exports: cheap, script-safe, and unaffected by macOS path_helper
 # (they carry no PATH ordering). Actual PATH additions live in .zprofile.
-export PYENV_ROOT="$HOME/.local/share/pyenv"
 export CARGO_HOME="$HOME/.local/share/cargo"
 export RUSTUP_HOME="$HOME/.local/share/rustup"
 export KUBECONFIG="$HOME/.config/kube/config"
