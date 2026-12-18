@@ -15,6 +15,7 @@ git clone https://codeberg.org/arpatek/dotfiles.git ~/git/dotfiles
 cd ~/git/dotfiles
 ./install.sh --dry-run    # show what would change
 ./install.sh              # server tier on Linux, workstation on macOS, zsh
+./install.sh workstation  # a tier by name, see Tiers
 ```
 
 Run it as your own user. It asks for `sudo` only when there is something to install. A second
@@ -212,16 +213,17 @@ both   .config/shell/env        editor, umask, pager, man
 | `v` / `y` in copy mode | Select / copy |
 
 macOS uses [tokyo-night-tmux](https://github.com/janoamaral/tokyo-night-tmux) for the status
-bar, and so does the Fedora workstation tier. Servers get a plain bar in the same colors.
+bar, and so does the Fedora workstation tier. Servers get a plain bar that needs only tmux.
 
 ---
 
 ## `lpu`
 
-Updates, upgrades and cleans up with `nala`, `apt`, `dnf` or `apk`.
+Updates, upgrades and cleans up with `nala`, `apt-get`, `dnf` or `apk`.
 
 ```
 Usage: lpu [OPTIONS]
+Options:
   -h, --help      Show this help message
   -V, --version   Show version
   -n, --dry-run   Print commands without executing them
@@ -235,16 +237,20 @@ after changing it.
 ## SSH keys
 
 `~/.ssh/config` is copied, not linked, because
-[portal-22](https://codeberg.org/arpatek/portal-22) writes to it. Keys are not in this repo:
+[portal-22](https://codeberg.org/arpatek/portal-22) writes to it. `install.sh` replaces the
+copy, after a backup, whenever it differs from the repo, so nothing added to it lasts. Hosts go
+in `~/.ssh/config.local`, which portal-22 writes and the config includes. Keys are not in this
+repo:
 
 ```bash
 portal-22 -g                   # this machine's key, {hostname}.key
 portal-22 -t git -p codeberg   # git.codeberg.key
-portal-22 -H netrunner         # one host's key
+portal-22 -H netrunner         # one host's key and its config.local entry
 ```
 
-Hosts go in `~/.ssh/config.local`. A host without an entry there is offered only
-`{hostname}.key`.
+`-g` is only for the key. The `Host *` block it also appends to `~/.ssh/config` repeats what
+the config already does, offering `~/.ssh/{hostname}.key` to every host, and the next
+`install.sh` drops it. A host without an entry in `config.local` is offered only that key.
 
 ---
 
