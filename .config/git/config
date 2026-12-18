@@ -31,9 +31,8 @@
   default = simple
 
 [pull]
-  rebase = false
-
-[merge]
+  # A pull that cannot fast-forward stops and says so, rather than writing a
+  # merge commit nobody asked for. Merges made on purpose are untouched.
   ff = only
 
 [fetch]
