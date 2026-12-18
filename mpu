@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: mpu
-# Description: Mac Package Updater — updates and upgrades Homebrew
-#              packages with visual feedback.
+# Description: Mac Package Updater — updates Homebrew, then upgrades formulae,
+#              casks and App Store apps, cleans up and runs brew doctor.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-02-26
-# Version: 2.0
+# Version: 2.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -26,10 +26,10 @@ DOTFILES_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)"' ERR
+trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-VERSION="2.0"
+VERSION="2.1"
 DRY_RUN=false
 
 usage() {
@@ -71,7 +71,7 @@ run() {
 
 # ──[ Homebrew Check ]──────────────────────────────────────────────────────────
 if ! command -v brew >/dev/null 2>&1; then
-  printf "%s Homebrew not found\n" "$(FAILED)"
+  printf "%s Homebrew not found\n" "$(FAILED)" >&2
   exit 1
 fi
 
@@ -83,48 +83,54 @@ export HOMEBREW_NO_INSTALL_CLEANUP=1
 # ──[ Sudo Keep-Alive ]─────────────────────────────────────────────────────────
 # Some casks shell out to installers that require sudo; cache credentials up
 # front so the run doesn't stall on a password prompt partway through. A dry
-# run executes nothing, so it needs no password.
+# run executes nothing, so it needs no password. lib.sh's refresh loop has its
+# output closed: mpu's own kept `mpu | tee log` open for up to a minute after
+# mpu had finished.
 if ! $DRY_RUN; then
   printf "%s Requesting sudo access\n" "$(PLUS)"
-  sudo -v
-  (
-    set +e
-    while true; do
-      sudo -n true 2>/dev/null
-      sleep 60
-      kill -0 "$$" 2>/dev/null || exit
-    done
-  ) &
-  SUDO_KEEPALIVE_PID=$!
-  trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
+  cache_sudo
 fi
 
+# ──[ Steps ]───────────────────────────────────────────────────────────────────
+FAILED_STEPS=()
+
+# A failed step is reported and the run goes on, so one package that will not
+# upgrade does not leave every later step undone. mpu exits 1 at the end.
+step() {
+  local title="$1"
+  shift
+  printf "%s %s\n" "$(PLUS)" "$title"
+  if ! run "$@"; then
+    printf "%s %s failed\n" "$(FAILED)" "$title"
+    FAILED_STEPS+=("$title")
+  fi
+}
+
 # ──[ Update ]──────────────────────────────────────────────────────────────────
-printf "%s Initializing Update Sequence" "$(BANNER)"
-for _ in {1..3}; do
-  sleep 0.3
-  printf "."
-done
-printf "\n"
-sleep 0.5
+printf "%s Initializing Update Sequence\n" "$(BANNER)"
 
-printf "%s Updating Homebrew\n" "$(PLUS)"
-run brew update
-sleep 0.5
+step "Updating Homebrew" brew update
+# --formula: a bare brew upgrade also takes the casks, without the flag below.
+step "Upgrading Formulae" brew upgrade --formula --yes
+# Not --greedy: that also reinstalls every version :latest cask on every run.
+# --greedy-auto-updates keeps the casks that update themselves, which brew
+# otherwise skips.
+step "Upgrading Casks" brew upgrade --cask --greedy-auto-updates --yes
+# mas asks for sudo itself and reuses the credentials cached above.
+if command -v mas >/dev/null 2>&1; then
+  step "Upgrading App Store Apps" mas upgrade
+fi
+step "Cleaning Up" brew cleanup
 
-printf "%s Upgrading Formulae\n" "$(PLUS)"
-run brew upgrade --yes
-sleep 0.5
-
-printf "%s Upgrading Casks\n" "$(PLUS)"
-run brew upgrade --cask --greedy --yes
-sleep 0.5
-
-printf "%s Cleaning Up\n" "$(PLUS)"
-run brew cleanup
-sleep 0.5
-
+# A doctor warning is advice, not a failed update: shown, and not counted.
 printf "%s Checking for Issues\n" "$(PLUS)"
-run brew doctor 2>&1 | grep -v "^Your system is ready" || true
+if ! run brew doctor; then
+  printf "%s brew doctor reported the warnings above\n" "$(PLUS)"
+fi
 
+if ((${#FAILED_STEPS[@]} > 0)); then
+  printf -v failed_list "%s, " "${FAILED_STEPS[@]}"
+  printf "%s Update finished with failures: %s\n" "$(FAILED)" "${failed_list%, }" >&2
+  exit 1
+fi
 printf "%s Update Complete\n" "$(COMPLETE)"

@@ -3,9 +3,10 @@
 # Script Name: ipkg
 # Description: Interactive Homebrew browser — fuzzy-find to install or remove
 #              formulae and casks. Install: alt+f/alt+c. Remove: alt+r/alt+x.
+#              Prints the Brewfile lines that keep up with what it changed.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-15
-# Version: 2.0
+# Version: 2.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -16,17 +17,48 @@ fi
 
 set -eo pipefail
 
-# ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong.\n" "$(FAILED)"' ERR
-
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 # Resolved, because ipkg runs through a link in ~/.local/bin and lib.sh sits
 # next to the real file.
 DOTFILES_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+BREWFILE="$DOTFILES_DIR/Brewfile"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
 # shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
+
+# ──[ Error Trap ]──────────────────────────────────────────────────────────────
+# After lib.sh, which defines FAILED.
+trap 'printf "\n%s Something went wrong.\n" "$(FAILED)" >&2' ERR
+
+# ──[ Argument Parsing ]────────────────────────────────────────────────────────
+DRY_RUN=false
+
+usage() {
+  printf "Usage: ipkg [OPTIONS]\n"
+  printf "Pick formulae and casks to install or remove. Tab selects several.\n"
+  printf "Options:\n"
+  printf "  -n, --dry-run   Print commands without executing them\n"
+  printf "  -h, --help      Show this help message\n"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=true ;;
+    -h | --help) usage; exit 0 ;;
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# ──[ Dry-run Runner ]──────────────────────────────────────────────────────────
+run() {
+  if $DRY_RUN; then
+    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
+  else
+    "$@"
+  fi
+}
 
 # ──[ Dependency Check ]────────────────────────────────────────────────────────
 if ! command -v fzf >/dev/null 2>&1; then
@@ -41,8 +73,8 @@ fi
 
 # ──[ Interactive Browser ]─────────────────────────────────────────────────────
 # Entries are prefixed with their mode so the apply step knows what to run:
-#   install-formula git   → brew install git
-#   install-cask firefox  → brew install --cask firefox
+#   install-formula git   → brew install --formula --yes git
+#   install-cask firefox  → brew install --cask --yes firefox
 #   remove-formula git    → brew uninstall --formula git
 #   remove-cask firefox   → brew uninstall --cask firefox
 #
@@ -54,6 +86,9 @@ fi
 #   alt+p → toggle preview
 #   alt+j/k → scroll preview line
 #   alt+d/u → scroll preview half-page
+#
+# alt+r lists brew leaves, not brew list: brew refuses to remove a formula that
+# another one depends on, so those entries could only fail.
 
 fzf_args=(
   --height 100%
@@ -71,26 +106,105 @@ fzf_args=(
   --bind 'alt-k:preview-up,alt-j:preview-down'
   --bind "alt-f:reload(brew formulae | sed 's|^|install-formula |')+change-prompt([INSTALL] formula > )+change-header(alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
   --bind "alt-c:reload(brew casks | sed 's|^|install-cask |')+change-prompt([INSTALL] cask > )+change-header(alt+f: install-formula | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
-  --bind "alt-r:reload(brew list --formula 2>/dev/null | sed 's|^|remove-formula |')+change-prompt([REMOVE] formula > )+change-header(alt+f: install-formula | alt+c: install-cask | alt+x: remove-cask | tab: select)"
+  --bind "alt-r:reload(brew leaves 2>/dev/null | sed 's|^|remove-formula |')+change-prompt([REMOVE] formula > )+change-header(alt+f: install-formula | alt+c: install-cask | alt+x: remove-cask | tab: select)"
   --bind "alt-x:reload(brew list --cask 2>/dev/null | sed 's|^|remove-cask |')+change-prompt([REMOVE] cask > )+change-header(alt+f: install-formula | alt+c: install-cask | alt+r: remove-formula | tab: select)"
 )
 
 selections=$(brew formulae | sed 's|^|install-formula |' | fzf "${fzf_args[@]}" || true)
 
-[[ -z "$selections" ]] && exit 0
+if [[ -z "$selections" ]]; then exit 0; fi
+
+# ──[ Brewfile ]────────────────────────────────────────────────────────────────
+# Prints the Brewfile line, with its number, that lists this formula or cask.
+# Names are compared without a tap prefix: brew list and brew casks print
+# aerospace, the Brewfile says nikitabobko/tap/aerospace.
+brewfile_line() {
+  local kind="$1" name="$2" line number=0
+  [[ -r "$BREWFILE" ]] || return 1
+  while IFS= read -r line; do
+    number=$((number + 1))
+    if [[ "$line" =~ ^[[:space:]]*(brew|cask)[[:space:]]+\"([^\"]+)\" ]] &&
+      [[ "${BASH_REMATCH[1]}" == "$kind" && "${BASH_REMATCH[2]##*/}" == "${name##*/}" ]]; then
+      printf "%d: %s\n" "$number" "$line"
+      return 0
+    fi
+  done <"$BREWFILE"
+  return 1
+}
+
+# ipkg changes Homebrew behind the Brewfile's back. It does not edit the file,
+# which is hand-sorted into sections, but says what to change there.
+report_brewfile_drift() {
+  local entry kind name listed line
+  local -a add=() remove=()
+  for entry in "${CHANGED[@]}"; do
+    read -r kind name <<<"$entry"
+    case "$kind" in
+      install-formula | remove-formula) listed="brew" ;;
+      install-cask | remove-cask) listed="cask" ;;
+    esac
+    case "$kind" in
+      install-*)
+        if ! brewfile_line "$listed" "$name" >/dev/null; then
+          add+=("$listed \"$name\"")
+        fi
+        ;;
+      remove-*)
+        if line="$(brewfile_line "$listed" "$name")"; then remove+=("$line"); fi
+        ;;
+    esac
+  done
+
+  if ((${#add[@]} == 0 && ${#remove[@]} == 0)); then
+    printf "%s %s already matches\n" "$(COMPLETE)" "$BREWFILE"
+    return 0
+  fi
+  printf "%s Update %s to match:\n" "$(BANNER)" "$BREWFILE"
+  if ((${#add[@]} > 0)); then
+    printf "  Add, in the matching section:\n"
+    printf "    %s\n" "${add[@]}"
+  fi
+  if ((${#remove[@]} > 0)); then
+    printf "  Remove, by line number:\n"
+    printf "    %s\n" "${remove[@]}"
+  fi
+}
 
 # ──[ Apply ]───────────────────────────────────────────────────────────────────
+# Each selection runs on its own, so one that fails does not stop the rest.
+# Failures are listed at the end, and ipkg exits 1.
+#
+# --yes: picking it in fzf was the confirmation. The selections come in on fd 3
+# so that a prompt from brew or a cask installer reads the terminal, not the
+# next selection.
+CHANGED=()
+FAILURES=()
+
 printf "%s Applying selections...\n" "$(BANNER)"
 
-while IFS=' ' read -r mode name; do
-  [[ -z "$name" ]] && continue
+while IFS=' ' read -r mode name <&3; do
+  if [[ -z "$name" ]]; then continue; fi
   printf "%s %s (%s)\n" "$(PLUS)" "$name" "$mode"
   case "$mode" in
-    install-formula) brew install "$name" ;;
-    install-cask)    brew install --cask "$name" ;;
-    remove-formula)  brew uninstall --formula "$name" ;;
-    remove-cask)     brew uninstall --cask "$name" ;;
+    install-formula) cmd=(brew install --formula --yes "$name") ;;
+    install-cask)    cmd=(brew install --cask --yes "$name") ;;
+    remove-formula)  cmd=(brew uninstall --formula "$name") ;;
+    remove-cask)     cmd=(brew uninstall --cask "$name") ;;
+    *) continue ;;
   esac
-done <<< "$selections"
+  if run "${cmd[@]}"; then
+    CHANGED+=("$mode $name")
+  else
+    printf "%s %s (%s) failed\n" "$(FAILED)" "$name" "$mode"
+    FAILURES+=("$name ($mode)")
+  fi
+done 3<<<"$selections"
 
+if ((${#CHANGED[@]} > 0)); then report_brewfile_drift; fi
+
+if ((${#FAILURES[@]} > 0)); then
+  printf -v failed_list "%s, " "${FAILURES[@]}"
+  printf "%s Failed: %s\n" "$(FAILED)" "${failed_list%, }" >&2
+  exit 1
+fi
 printf "%s Done\n" "$(COMPLETE)"
