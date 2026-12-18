@@ -2,15 +2,18 @@
 # =============================================================================
 # Script Name: uninstall.sh
 # Description: Removes what install.sh linked and puts the original files back.
-#              Packages and shell history stay. macOS is handed to
-#              macos/uninstall.sh after the prompt.
+#              Packages, clones, shell history and backups stay.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 6.0
+# Version: 7.0
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
+# macOS ships bash 3.2. install.sh left Homebrew's bash behind, so use it.
 if ((BASH_VERSINFO[0] < 4)); then
+  for brew_bash in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    if [[ -x "$brew_bash" ]]; then exec "$brew_bash" "$0" "$@"; fi
+  done
   printf "uninstall.sh requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
   exit 1
 fi
@@ -53,10 +56,8 @@ if ! $ASSUME_YES && ! confirm "Remove the dotfiles and restore the original file
   exit 0
 fi
 
-# ──[ macOS Handoff ]───────────────────────────────────────────────────────────
-if [[ "$(uname -s)" == "Darwin" ]]; then
-  exec "$DOTFILES_DIR/macos/uninstall.sh"
-fi
+OS="linux"
+if [[ "$(uname -s)" == "Darwin" ]]; then OS="macos"; fi
 
 if ((EUID == 0)); then
   printf "%s Run this as the user who ran install.sh, not as root\n" "$(FAILED)" >&2
@@ -92,18 +93,15 @@ restore() {
 }
 
 # The link is removed before the restore. Copying onto it would write through it
-# and overwrite the file in this repo.
+# and overwrite the file in this repo. The Debian shims are links install.sh
+# made, so they go too.
 remove_links() {
   local dst
   while IFS= read -r dst; do
     rm "$dst"
     printf "%s Removed ~/%s\n" "$(COMPLETE)" "${dst#"$HOME"/}"
     restore "${dst#"$HOME"/}"
-  done < <(find "$HOME" -maxdepth 5 \
-    \( -path "$DOTFILES_DIR" -o -path "$HOME/.cache" -o -path "$HOME/.local/share" \) -prune \
-    -o -type l -path "$HOME/.*" \
-    \( -lname "$DOTFILES_DIR/*" -o -lname /usr/bin/batcat -o -lname /usr/bin/fdfind \) \
-    -print 2>/dev/null || true)
+  done < <(home_links "$DOTFILES_DIR/*" /usr/bin/batcat /usr/bin/fdfind)
 }
 
 # Left alone if it was edited after the install.
@@ -117,7 +115,7 @@ remove_ssh_config() {
   restore ".ssh/config"
 }
 
-# ──[ lpu ]─────────────────────────────────────────────────────────────────────
+# ──[ System ]──────────────────────────────────────────────────────────────────
 remove_lpu() {
   if [[ "$(readlink /usr/local/bin/lpu || true)" != "$LPU_DIR/lpu" ]]; then return 0; fi
   $SUDO rm -f /usr/local/bin/lpu "$LPU_DIR/lpu" "$LPU_DIR/lib.sh"
@@ -125,12 +123,28 @@ remove_lpu() {
   printf "%s Removed lpu\n" "$(COMPLETE)"
 }
 
+# Version 5 linked mpu and ipkg into the Homebrew prefix, outside $HOME, where
+# remove_links does not look. Only links into this repo are removed.
+remove_brew_links() {
+  local bin target
+  for bin in /opt/homebrew/bin/{mpu,ipkg} /usr/local/bin/{mpu,ipkg}; do
+    target="$(readlink "$bin" || true)"
+    if [[ "${target,,}" == "${DOTFILES_DIR,,}"/* ]]; then
+      rm "$bin"
+      printf "%s Removed %s\n" "$(COMPLETE)" "$bin"
+    fi
+  done
+}
+
 # ──[ Main ]────────────────────────────────────────────────────────────────────
 printf "%s Uninstalling\n" "$(BANNER)"
-reset_login_shell
+if [[ "$OS" == "linux" ]]; then reset_login_shell; fi
 remove_links
 remove_ssh_config
-remove_lpu
+case "$OS" in
+  linux) remove_lpu ;;
+  macos) remove_brew_links ;;
+esac
 
-printf "%s Packages, shell history and %s were kept\n" "$(PLUS)" "$BACKUP_ROOT"
+printf "%s Packages, clones, shell history and %s were kept\n" "$(PLUS)" "$BACKUP_ROOT"
 printf "%s Done. Log in again, or run: exec bash -l\n" "$(LAMBDA)"

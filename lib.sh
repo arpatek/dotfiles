@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: lib.sh
-# Description: Shared utilities for dotfiles scripts — ANSI colors, status
-#              decorations, privilege escalation, and sudo session caching.
+# Description: Shared utilities for dotfiles scripts: ANSI colors, status
+#              decorations, privilege escalation, OS detection, link search,
+#              prompting and sudo session caching.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 1.0
+# Version: 2.0
 # =============================================================================
 
 # ──[ ANSI Color Codes ]────────────────────────────────────────────────────────
@@ -45,36 +46,74 @@ if ((EUID != 0)); then
   fi
 fi
 
-# ──[ Distro Detection ]────────────────────────────────────────────────────────
-# Sets DISTRO and DISTRO_VERSION, or explains why not and returns 1. Versions are
-# matched too, because linux/packages.conf was checked against these releases.
+# ──[ OS Detection ]────────────────────────────────────────────────────────────
+# Sets OS (linux or macos), DISTRO and DISTRO_VERSION, or explains why not and
+# returns 1. Linux versions are matched too, because linux/packages.conf was
+# checked against these releases.
 #
 # os-release is sourced rather than grepped: it is shell syntax and the quoting
 # differs per distro (ID="rhel" but ID=debian). The subshell keeps its NAME and
 # VERSION out of the caller.
-detect_distro() {
+# shellcheck disable=SC2034  # OS is read by the scripts that source this
+detect_os() {
+  local prerelease
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    OS="macos"
+    DISTRO="macos"
+    DISTRO_VERSION="$(sw_vers -productVersion)"
+    DISTRO_VERSION="${DISTRO_VERSION%%.*}"
+    return 0
+  fi
+  OS="linux"
   if [[ ! -r /etc/os-release ]]; then
     printf "%s Cannot identify this system: /etc/os-release is missing\n" "$(FAILED)" >&2
     return 1
   fi
   # shellcheck source=/dev/null
-  read -r DISTRO DISTRO_VERSION < <(. /etc/os-release && printf "%s %s\n" "$ID" "${VERSION_ID%%.*}")
-  case "$DISTRO $DISTRO_VERSION" in
-    "rhel 10" | "debian 13") return 0 ;;
+  read -r DISTRO DISTRO_VERSION prerelease < <(
+    . /etc/os-release
+    case "${REDHAT_SUPPORT_PRODUCT_VERSION:-} ${VERSION:-}" in
+      *rawhide* | *Prerelease*) prerelease=yes ;;
+      *) prerelease=no ;;
+    esac
+    printf "%s %s %s\n" "${ID:--}" "${VERSION_ID:--}" "$prerelease"
+  )
+  DISTRO_VERSION="${DISTRO_VERSION%%.*}"
+  case "$DISTRO" in
+    rhel)   [[ "$DISTRO_VERSION" == 10 ]] && return 0 ;;
+    debian) [[ "$DISTRO_VERSION" == 13 ]] && return 0 ;;
+    # A new Fedora every six months keeps the same package names, so releases
+    # after 44 are accepted without a change here. Rawhide and betas are not.
+    fedora)
+      if [[ "$prerelease" == yes ]]; then
+        printf "%s Fedora %s is a prerelease or Rawhide, which is not supported\n" \
+          "$(FAILED)" "$DISTRO_VERSION" >&2
+        return 1
+      fi
+      [[ "$DISTRO_VERSION" =~ ^[0-9]+$ ]] && ((DISTRO_VERSION >= 44)) && return 0
+      ;;
   esac
-  printf "%s %s %s is not supported. Supported: rhel 10, debian 13\n" \
+  printf "%s %s %s is not supported. Supported: rhel 10, debian 13, fedora 44 or newer\n" \
     "$(FAILED)" "$DISTRO" "$DISTRO_VERSION" >&2
   return 1
 }
 
-# ──[ Headless Detection ]──────────────────────────────────────────────────────
-# A headless box resolves none of the desktop fastfetch modules (GPU, DE, theme,
-# fonts), which collapses the text column and strands the padded logo below it.
-# macOS is never headless — it has no DISPLAY unless XQuartz is running.
-is_headless() {
-  [[ "$(uname -s)" == "Darwin" ]] && return 1
-  [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && return 1
-  return 0
+# ──[ Home Links ]──────────────────────────────────────────────────────────────
+# Prints every link under $HOME whose target matches one of the patterns. Only
+# hidden top-level entries are searched, plus the one non-hidden place the
+# macOS table links into, so the walk never enters ~/Library or ~/Documents:
+# slow, and on macOS a privacy prompt for each protected folder. macOS matches
+# without case, as its file system does.
+home_links() {
+  local pattern test="-lname"
+  local -a roots=("$HOME"/.[!.]*) match=()
+  local vscodium="$HOME/Library/Application Support/VSCodium/User"
+  if [[ -d "$vscodium" ]]; then roots+=("$vscodium"); fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then test="-ilname"; fi
+  for pattern in "$@"; do match+=(-o "$test" "$pattern"); done
+  find "${roots[@]}" -maxdepth 4 \
+    \( -path "$HOME/.cache" -o -path "$HOME/.local/share" \) -prune \
+    -o -type l \( "${match[@]:1}" \) -print 2>/dev/null || true
 }
 
 # ──[ Prompting ]───────────────────────────────────────────────────────────────
