@@ -20,7 +20,9 @@
 
 [core]
   autocrlf = input
-  pager = less -R
+  # git passes FRX to less only when LESS is unset, and the shell sets it.
+  # -F exits on output that fits one screen, -X leaves that output in view.
+  pager = less -FRX
 
 [init]
   defaultBranch = main
