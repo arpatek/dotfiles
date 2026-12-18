@@ -9,7 +9,7 @@
 # Microsoft Marketplace, so Pylance, Remote-SSH and Dev Containers are
 # unavailable regardless of what is listed here.
 
-# ──[ Editor Behaviour ]────────────────────────────────────────────────────────
+# ──[ Editor Behavior ]─────────────────────────────────────────────────────────
 # Without this, the tracked .editorconfig has no effect in VSCodium.
 editorconfig.editorconfig
 pkief.material-icon-theme

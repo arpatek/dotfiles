@@ -82,8 +82,8 @@ macos-dock-drop-behavior = new-window
 # display, so fullscreen is redundant — see macos/steps.sh.
 macos-non-native-fullscreen = false
 
-# Packages are managed by brew; mpu upgrades casks with --greedy. Letting
-# Sparkle self-update too would fight that.
+# Packages are managed by brew; mpu upgrades casks with --greedy-auto-updates.
+# Letting Sparkle self-update too would fight that.
 auto-update = off
 
 # ──[ Keybinds ]────────────────────────────────────────────────────────────────

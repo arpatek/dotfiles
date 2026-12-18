@@ -38,3 +38,7 @@ indent_style = tab
 # ──[ Shell ]───────────────────────────────────────────────────────────────────
 [*.{sh,bash,zsh}]
 indent_size = 2
+
+# The tools at the repo root are bash scripts without an extension.
+[{lpu,mpu,ipkg-linux,ipkg-macos}]
+indent_size = 2
