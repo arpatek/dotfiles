@@ -5,7 +5,7 @@
 #              packages. alt+i: install mode, alt+r: remove mode.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-15
-# Version: 2.1
+# Version: 2.2
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -16,14 +16,46 @@ fi
 
 set -eo pipefail
 
-# ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong.\n" "$(FAILED)"' ERR
-
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
+
+# ──[ Error Trap ]──────────────────────────────────────────────────────────────
+# After lib.sh, which defines FAILED.
+trap 'printf "\n%s Failed at %s:%s.\n" \
+  "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
+
+# ──[ Argument Parsing ]────────────────────────────────────────────────────────
+DRY_RUN=false
+
+usage() {
+  printf "Usage: ipkg [OPTIONS]\n"
+  printf "Pick packages to install or remove. Tab selects several.\n"
+  printf "Options:\n"
+  printf "  -n, --dry-run   Print commands without executing them\n"
+  printf "  -h, --help      Show this help message\n"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=true ;;
+    -h | --help) usage; exit 0 ;;
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# ──[ Dry-run Runner ]──────────────────────────────────────────────────────────
+run() {
+  if $DRY_RUN; then
+    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
+  else
+    "$@"
+  fi
+}
 
 # ──[ Dependency Check ]────────────────────────────────────────────────────────
 if ! command -v fzf >/dev/null 2>&1; then
@@ -46,6 +78,8 @@ if [[ -z "$PKG_MGR" ]]; then
 fi
 
 # ──[ Per-manager Commands ]────────────────────────────────────────────────────
+# SUDO is unquoted on purpose: empty as root, it drops out of the command.
+# shellcheck disable=SC2206
 case "$PKG_MGR" in
   apt)
     LIST_INSTALL='apt-cache pkgnames 2>/dev/null | sort'
@@ -53,18 +87,20 @@ case "$PKG_MGR" in
     LIST_REMOVE='apt list --installed 2>/dev/null | awk -F/ '\''NR>1{print $1}'\'' | sort'
     PREVIEW_INSTALL='apt-cache show {2} 2>/dev/null | head -60'
     PREVIEW_REMOVE='dpkg -s {2} 2>/dev/null | head -40'
-    INSTALL_CMD="$SUDO $PKG_MGR install -y"
-    REMOVE_CMD="$SUDO $PKG_MGR remove -y"
+    INSTALL_CMD=($SUDO "$PKG_MGR" install -y)
+    REMOVE_CMD=($SUDO "$PKG_MGR" remove -y)
     ;;
   dnf)
     # DNF5 (Fedora 41+) changed --qf behavior — use list + awk to strip arch
     # suffix instead. --color=never prevents ANSI codes leaking into pkg names.
-    LIST_INSTALL="$PKG_MGR list --available --color=never 2>/dev/null | tail -n +2 | awk '{print \$1}' | sed 's/\\.[^.]*\$//' | sort -u"
+    # Only name.arch lines are packages: dnf4 also prints a metadata line and
+    # an "Available Packages" heading on stdout, dnf5 just the heading.
+    LIST_INSTALL="$PKG_MGR list --available --color=never 2>/dev/null | awk '\$1 ~ /\\./ {print \$1}' | sed 's/\\.[^.]*\$//' | sort -u"
     LIST_REMOVE="rpm -qa --qf '%{NAME}\n' 2>/dev/null | sort -u"
     PREVIEW_INSTALL="$PKG_MGR info {2} 2>/dev/null"
     PREVIEW_REMOVE="$PKG_MGR info {2} 2>/dev/null"
-    INSTALL_CMD="$SUDO $PKG_MGR install -y"
-    REMOVE_CMD="$SUDO $PKG_MGR remove -y"
+    INSTALL_CMD=($SUDO "$PKG_MGR" install -y)
+    REMOVE_CMD=($SUDO "$PKG_MGR" remove -y)
     ;;
 esac
 
@@ -104,27 +140,33 @@ selections=$("$INSTALL_SCRIPT" | fzf "${fzf_args[@]}" || true)
 [[ -z "$selections" ]] && exit 0
 
 # ──[ Apply ]───────────────────────────────────────────────────────────────────
-install_pkgs=()
-remove_pkgs=()
+# Each selection runs on its own, so one that fails does not stop the rest.
+# Failures are listed at the end, and ipkg exits 1.
+#
+# The selections come in on fd 3 so that a prompt from the package manager,
+# such as dpkg asking about a changed config file, reads the terminal and not
+# the next selection.
+FAILURES=()
 
-while IFS=' ' read -r action name; do
+$DRY_RUN || cache_sudo
+
+while IFS=' ' read -r action name <&3; do
   [[ -z "$name" ]] && continue
   case "$action" in
-    install) install_pkgs+=("$name") ;;
-    remove)  remove_pkgs+=("$name") ;;
+    install) cmd=("${INSTALL_CMD[@]}" "$name") ;;
+    remove)  cmd=("${REMOVE_CMD[@]}" "$name") ;;
+    *) continue ;;
   esac
-done <<< "$selections"
+  printf "%s %s (%s)\n" "$(BANNER)" "$name" "$action"
+  if ! run "${cmd[@]}"; then
+    printf "%s %s (%s) failed\n" "$(FAILED)" "$name" "$action"
+    FAILURES+=("$name ($action)")
+  fi
+done 3<<<"$selections"
 
-cache_sudo
-
-if (( ${#install_pkgs[@]} > 0 )); then
-  printf "%s Installing: %s\n" "$(BANNER)" "${install_pkgs[*]}"
-  $INSTALL_CMD "${install_pkgs[@]}"
+if ((${#FAILURES[@]} > 0)); then
+  printf -v failed_list "%s, " "${FAILURES[@]}"
+  printf "%s Failed: %s\n" "$(FAILED)" "${failed_list%, }" >&2
+  exit 1
 fi
-
-if (( ${#remove_pkgs[@]} > 0 )); then
-  printf "%s Removing: %s\n" "$(BANNER)" "${remove_pkgs[*]}"
-  $REMOVE_CMD "${remove_pkgs[@]}"
-fi
-
 printf "%s Done\n" "$(COMPLETE)"
