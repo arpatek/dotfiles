@@ -4,9 +4,11 @@
 # Description: tmux status widget — ssh target, running app, or cwd per pane.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-09-08
-# Version: 1.1
+# Version: 1.2
 # =============================================================================
 
+# No bash version guard and no ERR trap: tmux runs this with the first bash in
+# its PATH, which can be macOS's 3.2, and anything printed lands in the bar.
 set -eo pipefail
 
 # ──[ Arguments ]───────────────────────────────────────────────────────────────
@@ -18,6 +20,10 @@ pane_cmd="$2"
 pane_cwd="$3"
 pane_alt="$4"        # #{alternate_on} — 1 while a fullscreen app holds the screen
 pane_osc7="${5:-}"   # #{pane_path} — only populated when a shell emits OSC 7
+
+# From the environment, not an argument: the theme option is usually unset,
+# and an empty argument would shift the ones after it.
+path_format="${PATH_FORMAT:-}"
 
 # ──[ Theme ]───────────────────────────────────────────────────────────────────
 # Mirrors tokyo-night-tmux's own path widget so the bar stays visually uniform.
@@ -52,25 +58,72 @@ ssh_command_line() {
     }'
 }
 
-# The target is the first non-option argument. The bracketed set is ssh's own
-# flags that consume the argument after them; everything else is a bare flag.
+# ps joins the arguments with spaces, so one that held a space reads as two.
+# Linux keeps the real argument list, NUL-separated, in /proc.
+#
+# The target is the first word that is neither an option nor an option's
+# argument. The bracketed set is ssh's flags that take an argument. In a bundle
+# such as -vp the first of them takes the rest of the word, or the next word
+# when nothing is left.
 ssh_target() {
-  local line target=""
+  local line pid word flags before rest option argument port target=""
   line="$(ssh_command_line)"
   [ -n "$line" ] || return 1
 
   # Deliberate word splitting — this is a command line, not a path.
   # shellcheck disable=SC2086
   set -- $line
-  shift 3   # pid, ppid, and ssh itself
+  pid="$1"
+  if [ -r "/proc/$pid/cmdline" ]; then
+    set --
+    while IFS= read -r -d '' word; do
+      set -- "$@" "$word"
+    done <"/proc/$pid/cmdline" 2>/dev/null
+    shift     # ssh itself
+  else
+    shift 3   # pid, ppid, and ssh itself
+  fi
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      -[bcDEeFIiJLlmOopQRSWw]) shift 2 || return 1 ;;
-      -*)                      shift ;;
-      *)                       target="$1"; break ;;
+      --) target="${2:-}"; break ;;
+      -*)
+        flags="${1#-}"
+        shift
+        before="${flags%%[BbcDEeFIiJLlmOoPpQRSWw]*}"
+        [ "$before" != "$flags" ] || continue
+        rest="${flags#"$before"}"
+        option="${rest:0:1}"
+        argument="${rest:1}"
+        if [ -z "$argument" ]; then
+          [ $# -gt 0 ] || return 1
+          argument="$1"
+          shift
+        fi
+        # From ps, -o "Key value" arrives as two words. Key=value, or a whole
+        # "Key value" from /proc, is complete; a bare Key left its value behind.
+        if [ "$option" = "o" ]; then
+          case "$argument" in
+            *=* | *" "*) ;;
+            *) if [ $# -gt 0 ]; then shift; fi ;;
+          esac
+        fi
+        ;;
+      *) target="$1"; break ;;
     esac
   done
+
+  # ssh://[user@]host[:port] names the same host as user@host.
+  case "$target" in
+    ssh://*)
+      target="${target#ssh://}"
+      port="${target##*:}"
+      case "$port" in
+        "$target" | "" | *[!0-9]*) ;;
+        *) target="${target%:*}" ;;
+      esac
+      ;;
+  esac
 
   [ -n "$target" ] || return 1
   printf '%s' "$target"
@@ -92,19 +145,27 @@ osc7_path() {
 }
 
 # ──[ Path Formatting ]─────────────────────────────────────────────────────────
-path_format() {
-  tmux show-option -gv @tokyo-night-tmux_path_format 2>/dev/null || true
-}
-
+# Matched on whole path components, so /home/sysadmin2 is not ~2 to sysadmin.
 abbrev_local() {
-  [ "$(path_format)" = "full" ] && { printf '%s' "$1"; return; }
-  printf '%s' "$1" | sed -e "s|^$HOME|~|"
+  [ "$path_format" != "full" ] || { printf '%s' "$1"; return; }
+  case "$1" in
+    "$HOME" | "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *)                   printf '%s' "$1" ;;
+  esac
 }
 
 # The remote $HOME is unknown, so the common layouts are matched by shape.
 abbrev_remote() {
-  [ "$(path_format)" = "full" ] && { printf '%s' "$1"; return; }
-  printf '%s' "$1" | sed -e 's|^/home/[^/]*|~|' -e 's|^/root|~|'
+  local rest
+  [ "$path_format" != "full" ] || { printf '%s' "$1"; return; }
+  case "$1" in
+    /root | /root/*) printf '~%s' "${1#/root}" ;;
+    /home/?*)
+      rest="${1#/home/}"                  # user[/path]
+      printf '~%s' "${rest#"${rest%%/*}"}" # [/path]
+      ;;
+    *) printf '%s' "$1" ;;
+  esac
 }
 
 # Only a name gets its domain trimmed — an address is meaningless truncated.

@@ -4,9 +4,11 @@
 # Description: Make the tmux window label show how many panes it holds.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-09-08
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 
+# No bash version guard and no ERR trap: tmux runs this with the first bash in
+# its PATH, which can be macOS's 3.2, and anything printed lands in the pane.
 set -eo pipefail
 
 # ──[ Rewrite ]─────────────────────────────────────────────────────────────────
