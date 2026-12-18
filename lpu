@@ -5,7 +5,7 @@
 #              whichever package manager the system uses.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-02-26
-# Version: 2.0
+# Version: 2.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -23,10 +23,11 @@ set -Eeo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)" >&2' ERR
+trap 'printf "\n%s Failed at %s:%s. Update aborted.\n" \
+  "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-VERSION="2.0"
+VERSION="2.1"
 DRY_RUN=false
 
 usage() {
@@ -48,16 +49,24 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ──[ Package Managers ]────────────────────────────────────────────────────────
-# First match wins, so nala comes before the apt it wraps.
+# First match wins, so nala, a front end for apt, comes before apt-get. apt-get
+# rather than apt, which warns that its CLI is unstable whenever it is piped.
+#
+# --refresh: dnf otherwise reuses metadata until metadata_expire, a day on
+# RHEL's repos, and misses errata released since. apt-get and apk refresh in
+# their own first step.
+#
+# No `apk cache clean`: the cache is off on a default Alpine install, and the
+# command then fails after the upgrade has already succeeded.
 declare -A STEPS=(
   [nala]="update|full-upgrade -y|autoremove -y|clean"
-  [apt]="update|full-upgrade -y|autoremove -y|autoclean"
-  [dnf]="upgrade -y|autoremove -y"
-  [apk]="update|upgrade|cache clean"
+  [apt-get]="update|dist-upgrade -y|autoremove -y|autoclean"
+  [dnf]="upgrade --refresh -y|autoremove -y"
+  [apk]="update|upgrade"
 )
 
 PKG_MGR=""
-for candidate in nala apt dnf apk; do
+for candidate in nala apt-get dnf apk; do
   if command -v "$candidate" >/dev/null 2>&1; then
     PKG_MGR="$candidate"
     break
@@ -75,9 +84,18 @@ $DRY_RUN || cache_sudo
 
 IFS='|' read -ra steps <<<"${STEPS[$PKG_MGR]}"
 for step in "${steps[@]}"; do
+  if $DRY_RUN; then
+    printf "%s [dry-run] %s%s %s\n" \
+      "$(PLUS)" "${SUDO:+$SUDO }" "$PKG_MGR" "$step"
+    continue
+  fi
   printf "%s %s %s\n" "$(PLUS)" "$PKG_MGR" "$step"
   # shellcheck disable=SC2086  # a step is a subcommand plus its flags
-  $DRY_RUN || $SUDO "$PKG_MGR" $step
+  $SUDO "$PKG_MGR" $step
 done
 
-printf "%s Update complete\n" "$(COMPLETE)"
+if $DRY_RUN; then
+  printf "%s Dry run finished. Nothing was changed.\n" "$(COMPLETE)"
+else
+  printf "%s Update complete\n" "$(COMPLETE)"
+fi
