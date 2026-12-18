@@ -160,9 +160,14 @@
       "keyColor": "magenta"
     },
     {
+      // The default format ends in %l, the location wttr.in places this
+      // machine at, which then shows in every screenshot. The timeout keeps a
+      // slow or unreachable wttr.in from stalling the whole run.
       "type": "weather",
       "key": "│ ├󰖗 Weather",
-      "keyColor": "magenta"
+      "keyColor": "magenta",
+      "timeout": 1000,
+      "outputFormat": "%t+-+%C"
     },
     {
       "type": "locale",
