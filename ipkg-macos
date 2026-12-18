@@ -141,7 +141,7 @@ report_brewfile_drift() {
 #   alt+r → remove installed formulae  (red)
 #   alt+x → remove installed casks     (red)
 #   alt+p → toggle preview
-#   alt+j/k → scroll preview line
+#   shift+up/down → scroll preview line (fzf's default; AeroSpace has alt+j/k)
 #   alt+d/u → scroll preview half-page
 #
 # alt+r lists brew leaves, not brew list: brew refuses to remove a formula that
@@ -165,7 +165,6 @@ fzf_args=(
   --color 'pointer:green,marker:green'
   --bind 'alt-p:toggle-preview'
   --bind 'alt-d:preview-half-page-down,alt-u:preview-half-page-up'
-  --bind 'alt-k:preview-up,alt-j:preview-down'
   --bind "alt-f:reload(brew formulae | sed 's|^|install-formula |')+change-prompt([INSTALL] formula > )+change-preview($PREVIEW_FORMULA)+change-header(alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
   --bind "alt-c:reload(brew casks | sed 's|^|install-cask |')+change-prompt([INSTALL] cask > )+change-preview($PREVIEW_CASK)+change-header(alt+f: install-formula | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
   --bind "alt-r:reload(brew leaves 2>/dev/null | sed 's|^|remove-formula |')+change-prompt([REMOVE] formula > )+change-preview($PREVIEW_FORMULA)+change-header(alt+f: install-formula | alt+c: install-cask | alt+x: remove-cask | tab: select)"
