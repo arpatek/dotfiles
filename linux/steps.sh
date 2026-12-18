@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: linux/steps.sh
-# Description: Linux packages, lpu and the login shell. Sourced by install.sh,
-#              which provides run, ok, need_sudo, table, wants and link.
+# Description: Linux packages, pinned downloads, lpu and the login shell.
+#              Sourced by install.sh, which provides run, ok, need_sudo, table,
+#              wants and link.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 
 # TIER, DISTRO, LOGIN_SHELL, DRY_RUN and SUDO come from install.sh and lib.sh.
@@ -18,7 +19,7 @@ pkg_installed() {
   local state
   case "$DISTRO" in
     # whatprovides, so curl-minimal counts as curl.
-    rhel) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+    rhel | fedora) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
     # Not dpkg -s: it also succeeds for a package that was removed but still has
     # its config files.
     debian)
@@ -26,6 +27,15 @@ pkg_installed() {
       [[ "$state" == "installed" ]]
       ;;
   esac
+}
+
+# $1 is name@version. Read from the package rather than asked of npm, which a
+# dry run on a new host does not have yet.
+npm_installed() {
+  local manifest="$HOME/.local/lib/node_modules/${1%@*}/package.json" version
+  [[ -f "$manifest" ]] || return 1
+  version="$(jq -r .version "$manifest" 2>/dev/null || true)"
+  [[ "$version" == "${1##*@}" ]]
 }
 
 enable_epel() {
@@ -41,49 +51,93 @@ enable_epel() {
     || printf "%s Could not enable CodeReady Builder, continuing\n" "$(PLUS)"
 }
 
+# dnf5 keeps the copr command in dnf5-plugins, which a minimal install lacks.
+enable_copr() {
+  if ! rpm -q dnf5-plugins >/dev/null 2>&1; then
+    run $SUDO dnf install -y --setopt=install_weak_deps=False dnf5-plugins || return 1
+  fi
+  printf "%s Enabling COPR %s\n" "$(PLUS)" "$1"
+  run $SUDO dnf copr enable -y "$1" || return 1
+}
+
 # Failures are returned explicitly: this is called with ||, which turns off
 # set -e for everything inside.
 install_packages() {
-  local tier shell tool rhel debian pkg needs_epel=false
-  local -a missing=() unsupported=()
+  local tier shell tool rhel debian fedora pkg name repo needs_epel=false
+  local -a missing=() unsupported=() swaps=() npm_missing=()
+  local -A coprs=()
 
-  while read -r tier shell tool rhel debian; do
+  while read -r tier shell tool rhel debian fedora; do
     wants "$tier" "$shell" || continue
     case "$DISTRO" in
       rhel)   pkg="$rhel" ;;
       debian) pkg="$debian" ;;
+      fedora) pkg="$fedora" ;;
     esac
     if [[ "$pkg" == "-" ]]; then
       unsupported+=("$tool")
       continue
     fi
-    if pkg_installed "${pkg#epel:}"; then continue; fi
-    if [[ "$pkg" == epel:* ]]; then needs_epel=true; fi
-    missing+=("${pkg#epel:}")
+    if [[ "$pkg" == npm:* ]]; then
+      npm_installed "${pkg#npm:}" || npm_missing+=("${pkg#npm:}")
+      continue
+    fi
+    name="${pkg##*:}"
+    if pkg_installed "$name"; then continue; fi
+    case "$pkg" in
+      epel:*) needs_epel=true ;;
+      copr:*)
+        repo="${pkg#copr:}"
+        coprs["${repo%:*}"]=1
+        ;;
+      swap:*)
+        swaps+=("$name")
+        continue
+        ;;
+    esac
+    missing+=("$name")
   done < <(table packages)
 
   if ((${#unsupported[@]} > 0)); then
     printf "%s Not supported on %s %s, skipping: %s\n" \
       "$(PLUS)" "$DISTRO" "$DISTRO_VERSION" "${unsupported[*]}"
   fi
-  if ((${#missing[@]} == 0)); then
+  if ((${#missing[@]} + ${#swaps[@]} + ${#npm_missing[@]} == 0)); then
     printf "%s All packages already installed\n" "$(COMPLETE)"
     return 0
   fi
 
-  printf "%s Installing: %s\n" "$(PLUS)" "${missing[*]}"
-  need_sudo
-  case "$DISTRO" in
-    rhel)
-      if $needs_epel; then enable_epel || return 1; fi
-      run $SUDO dnf install -y --setopt=install_weak_deps=False "${missing[@]}" || return 1
-      ;;
-    debian)
-      run $SUDO apt-get update || return 1
-      run $SUDO env DEBIAN_FRONTEND=noninteractive \
-        apt-get install -y --no-install-recommends "${missing[@]}" || return 1
-      ;;
-  esac
+  # Alone, so --allowerasing can only remove what conflicts with these.
+  if ((${#swaps[@]} > 0)); then
+    printf "%s Installing with --allowerasing: %s\n" "$(PLUS)" "${swaps[*]}"
+    need_sudo
+    run $SUDO dnf install -y --allowerasing --setopt=install_weak_deps=False "${swaps[@]}" || return 1
+  fi
+  if ((${#missing[@]} > 0)); then
+    printf "%s Installing: %s\n" "$(PLUS)" "${missing[*]}"
+    need_sudo
+    case "$DISTRO" in
+      rhel | fedora)
+        if $needs_epel; then enable_epel || return 1; fi
+        for repo in "${!coprs[@]}"; do
+          enable_copr "$repo" || return 1
+        done
+        run $SUDO dnf install -y --setopt=install_weak_deps=False "${missing[@]}" || return 1
+        ;;
+      debian)
+        run $SUDO apt-get update || return 1
+        run $SUDO env DEBIAN_FRONTEND=noninteractive \
+          apt-get install -y --no-install-recommends "${missing[@]}" || return 1
+        ;;
+    esac
+  fi
+  if ((${#npm_missing[@]} > 0)); then
+    printf "%s Installing from npm: %s\n" "$(PLUS)" "${npm_missing[*]}"
+    # Install scripts would run code from every dependency as this user, and
+    # none of these packages builds anything.
+    run npm install --global --prefix "$HOME/.local" --ignore-scripts --no-audit --no-fund \
+      "${npm_missing[@]}" || return 1
+  fi
   ok "Packages installed"
 }
 
@@ -96,6 +150,99 @@ link_debian_names() {
       link "/usr/bin/${pair%:*}" "$HOME/.local/bin/${pair#*:}"
     fi
   done
+}
+
+# ──[ Downloads ]───────────────────────────────────────────────────────────────
+# The only way into the system for a pinned download. A file whose SHA-256
+# differs from the recorded one is deleted before anything unpacks it.
+fetch_verified() {
+  local url="$1" sha256="$2" file="$3" actual
+  # -q has to come first. It skips curlrc, so ~/.config/curlrc cannot change
+  # what is fetched here.
+  if ! curl -q -fsSL --retry 3 -o "$file" "$url"; then
+    printf "%s Could not download %s\n" "$(FAILED)" "$url" >&2
+    return 1
+  fi
+  actual="$(sha256sum <"$file")"
+  actual="${actual%% *}"
+  if [[ "$actual" != "$sha256" ]]; then
+    rm -f "$file"
+    printf "%s SHA-256 mismatch for %s, so nothing was installed from it\n" \
+      "$(FAILED)" "$url" >&2
+    printf "    expected %s\n    received %s\n" "$sha256" "$actual" >&2
+    return 1
+  fi
+}
+
+# One row of downloads.conf. The download is unpacked next to its destination
+# and renamed into place, so an interrupted run cannot leave a partial version
+# that the next run takes for installed. lua-language-server works through the
+# link: it finds its own files from where the binary really is.
+install_download() {
+  local tool="$1" version="$2" install="$3" sha256="$4" url="${5//\{version\}/$2}"
+  local kind="${install%%:*}" pattern="${install#*:}" dest tmp_dir file tree old fresh=false
+  case "$kind" in
+    bin) dest="$HOME/.local/lib/$tool-$version" ;;
+    font) dest="$HOME/.local/share/fonts/$tool-$version" ;;
+    *)
+      printf "%s %s: unknown install type %s in downloads.conf\n" "$(FAILED)" "$tool" "$kind" >&2
+      return 1
+      ;;
+  esac
+
+  if [[ ! -d "$dest" ]]; then
+    fresh=true
+    if $DRY_RUN; then
+      printf "%s [dry-run] install %s %s from %s\n" "$(PLUS)" "$tool" "$version" "$url"
+    else
+      mkdir -p "${dest%/*}" || return 1
+      tmp_dir="$(mktemp -d "${dest%/*}/.$tool.XXXXXX")" || return 1
+      # The trap clears itself. Left set, it fires again when the caller returns.
+      trap 'rm -rf "$tmp_dir"; trap - RETURN' RETURN
+      file="$tmp_dir/${url##*/}"
+      tree="$tmp_dir/tree"
+      fetch_verified "$url" "$sha256" "$file" || return 1
+      mkdir "$tree" || return 1
+      case "$kind:$url" in
+        font:*) tar -xf "$file" -C "$tree" --wildcards "$pattern" ;;
+        *.tar.*) tar -xf "$file" -C "$tree" ;;
+        *.zip) unzip -q "$file" -d "$tree" ;;
+        *) mv "$file" "$tree/$tool" && chmod +x "$tree/$tool" ;;
+      esac || return 1
+      if [[ "$kind" == bin && ! -x "$tree/$pattern" ]]; then
+        printf "%s %s %s has no %s\n" "$(FAILED)" "$tool" "$version" "$pattern" >&2
+        return 1
+      fi
+      mv "$tree" "$dest" || return 1
+      ok "Installed %s %s" "$tool" "$version"
+    fi
+  fi
+
+  if [[ "$kind" == bin ]]; then link "$dest/$pattern" "$HOME/.local/bin/$tool"; fi
+  for old in "${dest%/*}/$tool-"[0-9]*; do
+    if [[ "$old" == "$dest" || ! -d "$old" ]]; then continue; fi
+    run rm -rf "$old"
+    ok "Removed ~/%s" "${old#"$HOME"/}"
+  done
+  if [[ "$kind" == font ]] && $fresh; then
+    run fc-cache "${dest%/*}" || return 1
+  fi
+}
+
+install_downloads() {
+  local tool version arch install sha256 url machine
+  case "$(uname -m)" in
+    x86_64) machine="x86_64" ;;
+    aarch64) machine="aarch64" ;;
+    *)
+      printf "%s Nothing in downloads.conf is pinned for %s, skipping it\n" "$(PLUS)" "$(uname -m)"
+      return 0
+      ;;
+  esac
+  while read -r tool version arch install sha256 url; do
+    if [[ "$arch" != "$machine" && "$arch" != "any" ]]; then continue; fi
+    install_download "$tool" "$version" "$install" "$sha256" "$url" || return 1
+  done < <(table downloads)
 }
 
 # ──[ lpu ]─────────────────────────────────────────────────────────────────────
@@ -145,6 +292,7 @@ set_login_shell() {
 os_packages() {
   install_packages || return 1
   if [[ "$DISTRO" == "debian" ]]; then link_debian_names; fi
+  if wants workstation any; then install_downloads || return 1; fi
 }
 
 os_system() {
