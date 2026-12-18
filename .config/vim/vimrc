@@ -4,76 +4,60 @@
 " │ workflows.                                                │
 " └───────────────────────────────────────────────────────────┘
 
-" Disable compatibility with vi (removes legacy quirks)
+" Found as ~/.vim/vimrc this is already off, but not when loaded with -u.
 set nocompatible
 
-" Enable filetype detection
-filetype on
+" vim.tiny and vim-minimal lack +eval and skip everything inside an if. They
+" also lack these commands, and Debian's vim.tiny errors on them (E319).
+if 1
+  filetype plugin indent on
+  syntax on
 
-" Load filetype-specific plugins
-filetype plugin on
+  " Repos that ship an .editorconfig get their own indentation. The package
+  " comes with Vim 9.1; silent! keeps older builds without it quiet.
+  silent! packadd! editorconfig
+endif
 
-" Load filetype-specific indentation rules
-filetype indent on
-
-" Enable syntax highlighting
-syntax on
-
-" Show line numbers
 set number
-
-" Use 4 spaces per indentation level (Python/dev-friendly)
 set shiftwidth=4
-
-" Set tab character to display as 4 columns wide
 set tabstop=4
-
-" Convert tabs to spaces
 set expandtab
-
-" Enable automatic indentation for new lines
 set smartindent
 
-" Highlight search results
 set hlsearch
-
-" Show matching brackets when cursor is over them
 set showmatch
-
-" Enable incremental search (shows matches as you type)
 set incsearch
-
-" Case-insensitive search unless capital letters are used
 set ignorecase
 set smartcase
 
-" Show cursor position (line and column)
 set ruler
-
-" Keep 5 lines visible when scrolling
 set scrolloff=5
-
-" Show command in bottom bar
 set showcmd
 
-" Disable error bells (audible beeps)
+" noerrorbells only covers error messages; visualbell turns the other beeps
+" into a flash.
 set noerrorbells
 set visualbell
 
-" Enable mouse support in all modes
 set mouse=a
 
-" Use system clipboard if the build supports it (vim-minimal on RHEL does not)
+" A user vimrc stops defaults.vim from loading, and with it these. Without
+" them Esc waits a full second for a key code that is not coming.
+set ttimeout ttimeoutlen=100
+
+" vim-minimal on RHEL and Debian's vim have no clipboard support.
 if has('clipboard')
   set clipboard=unnamedplus
 endif
 
-" Keep undo history across sessions — store in XDG data dir to stay out of $HOME
+" undodir defaults to the edited file's own directory, which would leave .un~
+" files in every repo. 0700: undo files hold the text of everything edited.
 if has("persistent_undo")
   let &undodir = expand('$HOME') . '/.local/share/vim/undodir'
   if !isdirectory(&undodir) | call mkdir(&undodir, 'p', 0700) | endif
   set undofile
 endif
 
-" Set background to dark for better theme contrast
+" Every terminal here is dark. Left alone, Vim can guess light and pick
+" colors that wash out.
 set background=dark
