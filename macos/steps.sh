@@ -73,16 +73,21 @@ ZSH_PLUGIN_CLONES=(
 )
 
 retire_zsh_plugin_clones() {
-  local prefix pair clone
+  local prefix pair clone plugins="$HOME/.config/zsh/plugins"
   prefix="$(brew --prefix)"
   for pair in "${ZSH_PLUGIN_CLONES[@]}"; do
-    clone="$HOME/.config/zsh/plugins/${pair%%:*}"
+    clone="$plugins/${pair%%:*}"
     if [[ -d "$clone" && -d "$prefix/share/${pair#*:}" ]]; then
       printf "%s %s comes from Homebrew now, moving the clone aside\n" \
         "$(PLUS)" "${pair%%:*}"
       backup "$clone"
     fi
   done
+  # Only version 5 put anything there. Anything else keeps the folder.
+  if [[ -d "$plugins" && -z "$(ls -A "$plugins")" ]]; then
+    run rmdir "$plugins"
+    ok "Removed the empty ~/.config/zsh/plugins"
+  fi
 }
 
 # Version 5 linked mpu and ipkg into Homebrew's bin. links.conf puts them in
