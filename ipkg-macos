@@ -6,7 +6,7 @@
 #              Prints the Brewfile lines that keep up with what it changed.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-15
-# Version: 2.1
+# Version: 2.2
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -29,7 +29,8 @@ source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
 # After lib.sh, which defines FAILED.
-trap 'printf "\n%s Something went wrong.\n" "$(FAILED)" >&2' ERR
+trap 'printf "\n%s Failed at %s:%s.\n" \
+  "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
 DRY_RUN=false
@@ -70,49 +71,6 @@ if ! command -v brew >/dev/null 2>&1; then
   printf "%s Homebrew not found\n" "$(FAILED)" >&2
   exit 1
 fi
-
-# ──[ Interactive Browser ]─────────────────────────────────────────────────────
-# Entries are prefixed with their mode so the apply step knows what to run:
-#   install-formula git   → brew install --formula --yes git
-#   install-cask firefox  → brew install --cask --yes firefox
-#   remove-formula git    → brew uninstall --formula git
-#   remove-cask firefox   → brew uninstall --cask firefox
-#
-# Key map:
-#   alt+f → install formulae (default, green)
-#   alt+c → install casks    (green)
-#   alt+r → remove installed formulae  (red)
-#   alt+x → remove installed casks     (red)
-#   alt+p → toggle preview
-#   alt+j/k → scroll preview line
-#   alt+d/u → scroll preview half-page
-#
-# alt+r lists brew leaves, not brew list: brew refuses to remove a formula that
-# another one depends on, so those entries could only fail.
-
-fzf_args=(
-  --height 100%
-  --layout=reverse
-  --multi
-  --prompt '[INSTALL] formula > '
-  --header "alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select"
-  --preview 'brew info {2} 2>/dev/null'
-  --preview-label " Brew Info "
-  --preview-label-pos 'bottom'
-  --preview-window 'down:60%:wrap'
-  --color 'pointer:green,marker:green'
-  --bind 'alt-p:toggle-preview'
-  --bind 'alt-d:preview-half-page-down,alt-u:preview-half-page-up'
-  --bind 'alt-k:preview-up,alt-j:preview-down'
-  --bind "alt-f:reload(brew formulae | sed 's|^|install-formula |')+change-prompt([INSTALL] formula > )+change-header(alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
-  --bind "alt-c:reload(brew casks | sed 's|^|install-cask |')+change-prompt([INSTALL] cask > )+change-header(alt+f: install-formula | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
-  --bind "alt-r:reload(brew leaves 2>/dev/null | sed 's|^|remove-formula |')+change-prompt([REMOVE] formula > )+change-header(alt+f: install-formula | alt+c: install-cask | alt+x: remove-cask | tab: select)"
-  --bind "alt-x:reload(brew list --cask 2>/dev/null | sed 's|^|remove-cask |')+change-prompt([REMOVE] cask > )+change-header(alt+f: install-formula | alt+c: install-cask | alt+r: remove-formula | tab: select)"
-)
-
-selections=$(brew formulae | sed 's|^|install-formula |' | fzf "${fzf_args[@]}" || true)
-
-if [[ -z "$selections" ]]; then exit 0; fi
 
 # ──[ Brewfile ]────────────────────────────────────────────────────────────────
 # Prints the Brewfile line, with its number, that lists this formula or cask.
@@ -169,6 +127,54 @@ report_brewfile_drift() {
     printf "    %s\n" "${remove[@]}"
   fi
 }
+
+# ──[ Interactive Browser ]─────────────────────────────────────────────────────
+# Entries are prefixed with their mode so the apply step knows what to run:
+#   install-formula git   → brew install --formula --yes git
+#   install-cask firefox  → brew install --cask --yes firefox
+#   remove-formula git    → brew uninstall --formula git
+#   remove-cask firefox   → brew uninstall --cask firefox
+#
+# Key map:
+#   alt+f → install formulae (default, green)
+#   alt+c → install casks    (green)
+#   alt+r → remove installed formulae  (red)
+#   alt+x → remove installed casks     (red)
+#   alt+p → toggle preview
+#   alt+j/k → scroll preview line
+#   alt+d/u → scroll preview half-page
+#
+# alt+r lists brew leaves, not brew list: brew refuses to remove a formula that
+# another one depends on, so those entries could only fail.
+#
+# Each mode previews with its own kind: a plain brew info picks the formula
+# when a cask shares its name.
+PREVIEW_FORMULA='brew info --formula {2} 2>/dev/null'
+PREVIEW_CASK='brew info --cask {2} 2>/dev/null'
+
+fzf_args=(
+  --height 100%
+  --layout=reverse
+  --multi
+  --prompt '[INSTALL] formula > '
+  --header "alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select"
+  --preview "$PREVIEW_FORMULA"
+  --preview-label " Brew Info "
+  --preview-label-pos 'bottom'
+  --preview-window 'down:60%:wrap'
+  --color 'pointer:green,marker:green'
+  --bind 'alt-p:toggle-preview'
+  --bind 'alt-d:preview-half-page-down,alt-u:preview-half-page-up'
+  --bind 'alt-k:preview-up,alt-j:preview-down'
+  --bind "alt-f:reload(brew formulae | sed 's|^|install-formula |')+change-prompt([INSTALL] formula > )+change-preview($PREVIEW_FORMULA)+change-header(alt+c: install-cask | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
+  --bind "alt-c:reload(brew casks | sed 's|^|install-cask |')+change-prompt([INSTALL] cask > )+change-preview($PREVIEW_CASK)+change-header(alt+f: install-formula | alt+r: remove-formula | alt+x: remove-cask | tab: select)"
+  --bind "alt-r:reload(brew leaves 2>/dev/null | sed 's|^|remove-formula |')+change-prompt([REMOVE] formula > )+change-preview($PREVIEW_FORMULA)+change-header(alt+f: install-formula | alt+c: install-cask | alt+x: remove-cask | tab: select)"
+  --bind "alt-x:reload(brew list --cask 2>/dev/null | sed 's|^|remove-cask |')+change-prompt([REMOVE] cask > )+change-preview($PREVIEW_CASK)+change-header(alt+f: install-formula | alt+c: install-cask | alt+r: remove-formula | tab: select)"
+)
+
+selections=$(brew formulae | sed 's|^|install-formula |' | fzf "${fzf_args[@]}" || true)
+
+if [[ -z "$selections" ]]; then exit 0; fi
 
 # ──[ Apply ]───────────────────────────────────────────────────────────────────
 # Each selection runs on its own, so one that fails does not stop the rest.
