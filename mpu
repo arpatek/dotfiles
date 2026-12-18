@@ -5,7 +5,7 @@
 #              casks and App Store apps, cleans up and runs brew doctor.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-02-26
-# Version: 2.1
+# Version: 2.2
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -26,10 +26,11 @@ DOTFILES_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Something went wrong. Update aborted.\n" "$(FAILED)" >&2' ERR
+trap 'printf "\n%s Failed at %s:%s. Update aborted.\n" \
+  "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-VERSION="2.1"
+VERSION="2.2"
 DRY_RUN=false
 
 usage() {
@@ -69,6 +70,21 @@ run() {
   fi
 }
 
+# ──[ Steps ]───────────────────────────────────────────────────────────────────
+FAILED_STEPS=()
+
+# A failed step is reported and the run goes on, so one package that will not
+# upgrade does not leave every later step undone. mpu exits 1 at the end.
+step() {
+  local title="$1"
+  shift
+  printf "%s %s\n" "$(PLUS)" "$title"
+  if ! run "$@"; then
+    printf "%s %s failed\n" "$(FAILED)" "$title"
+    FAILED_STEPS+=("$title")
+  fi
+}
+
 # ──[ Homebrew Check ]──────────────────────────────────────────────────────────
 if ! command -v brew >/dev/null 2>&1; then
   printf "%s Homebrew not found\n" "$(FAILED)" >&2
@@ -90,21 +106,6 @@ if ! $DRY_RUN; then
   printf "%s Requesting sudo access\n" "$(PLUS)"
   cache_sudo
 fi
-
-# ──[ Steps ]───────────────────────────────────────────────────────────────────
-FAILED_STEPS=()
-
-# A failed step is reported and the run goes on, so one package that will not
-# upgrade does not leave every later step undone. mpu exits 1 at the end.
-step() {
-  local title="$1"
-  shift
-  printf "%s %s\n" "$(PLUS)" "$title"
-  if ! run "$@"; then
-    printf "%s %s failed\n" "$(FAILED)" "$title"
-    FAILED_STEPS+=("$title")
-  fi
-}
 
 # ──[ Update ]──────────────────────────────────────────────────────────────────
 printf "%s Initializing Update Sequence\n" "$(BANNER)"
@@ -133,4 +134,8 @@ if ((${#FAILED_STEPS[@]} > 0)); then
   printf "%s Update finished with failures: %s\n" "$(FAILED)" "${failed_list%, }" >&2
   exit 1
 fi
-printf "%s Update Complete\n" "$(COMPLETE)"
+if $DRY_RUN; then
+  printf "%s Dry run finished. Nothing was changed.\n" "$(COMPLETE)"
+else
+  printf "%s Update Complete\n" "$(COMPLETE)"
+fi
