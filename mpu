@@ -17,14 +17,12 @@ fi
 set -eo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
-# macOS ships BSD readlink which lacks -f; use Python as a portable fallback
-_resolve_path() {
-  python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$1" \
-    2>/dev/null || readlink -f "$1" 2>/dev/null || printf '%s\n' "$1"
-}
-DOTFILES_DIR="$(cd "$(dirname "$(_resolve_path "${BASH_SOURCE[0]}")")" && pwd)"
+# Resolved, because mpu runs through a link in ~/.local/bin and lib.sh sits next
+# to the real file.
+DOTFILES_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
@@ -84,19 +82,22 @@ export HOMEBREW_NO_INSTALL_CLEANUP=1
 
 # ──[ Sudo Keep-Alive ]─────────────────────────────────────────────────────────
 # Some casks shell out to installers that require sudo; cache credentials up
-# front so the run doesn't stall on a password prompt partway through.
-printf "%s Requesting sudo access\n" "$(PLUS)"
-sudo -v
-(
-  set +e
-  while true; do
-    sudo -n true 2>/dev/null
-    sleep 60
-    kill -0 "$$" 2>/dev/null || exit
-  done
-) &
-SUDO_KEEPALIVE_PID=$!
-trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
+# front so the run doesn't stall on a password prompt partway through. A dry
+# run executes nothing, so it needs no password.
+if ! $DRY_RUN; then
+  printf "%s Requesting sudo access\n" "$(PLUS)"
+  sudo -v
+  (
+    set +e
+    while true; do
+      sudo -n true 2>/dev/null
+      sleep 60
+      kill -0 "$$" 2>/dev/null || exit
+    done
+  ) &
+  SUDO_KEEPALIVE_PID=$!
+  trap 'kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true' EXIT
+fi
 
 # ──[ Update ]──────────────────────────────────────────────────────────────────
 printf "%s Initializing Update Sequence" "$(BANNER)"

@@ -4,23 +4,28 @@
 # └──────────────────────────────────────────────────────────────┘
 
 # ──[ Taps ]────────────────────────────────────────────────────────────────────
-tap "waydabber/betterdisplay"
+tap "nikitabobko/tap"
+tap "pystardust/ani-cli"
 
 # ──[ Shell ]───────────────────────────────────────────────────────────────────
 brew "bash"           # bash 4+ required by dotfiles scripts
 brew "zsh"
+# zsh plugins. .zshrc looks for them under $(brew --prefix)/share.
+brew "zsh-autosuggestions"
+brew "zsh-completions"
+brew "zsh-history-substring-search"
+brew "zsh-fast-syntax-highlighting"
 brew "tmux"
 brew "starship"
 
 # ──[ Core CLI ]────────────────────────────────────────────────────────────────
 brew "git"
-brew "curl"
 brew "wget"
 brew "aria2"
 brew "tree"
 brew "nmap"
 brew "make"
-brew "gcc"
+brew "dialog"
 brew "grep"           # GNU grep — enables grep -oP (Perl regex) on macOS
 
 # ──[ Modern CLI ]──────────────────────────────────────────────────────────────
@@ -33,6 +38,7 @@ brew "fzf"
 brew "ripgrep"       # rg — :grep, grepprg, and fzf-lua live_grep
 brew "fd"            # fzf-lua prefers it over BSD find
 brew "zoxide"
+brew "yq"
 brew "lynx"
 brew "shellcheck"
 brew "shfmt"
@@ -42,21 +48,25 @@ brew "asciinema"
 brew "asciiquarium"
 
 # ──[ Network & Tunnels ]───────────────────────────────────────────────────────
-brew "cloudflared"
 brew "mole"
 
 # ──[ Languages & Runtimes ]────────────────────────────────────────────────────
-brew "go"
 brew "node"
 brew "deno"
-brew "pyenv"
 
-# ──[ Containers ]──────────────────────────────────────────────────────────────
-brew "docker"          # ships its own completions — do not also install docker-completion
+# ──[ Infrastructure ]──────────────────────────────────────────────────────────
+brew "ansible"
+brew "kubernetes-cli"
+
+# ──[ Security ]────────────────────────────────────────────────────────────────
+brew "bandit"
+brew "gitleaks"
+brew "trivy"
 
 # ──[ Media ]───────────────────────────────────────────────────────────────────
 brew "ffmpeg"
 brew "yt-dlp"
+brew "pystardust/ani-cli/ani-cli"
 
 # ──[ Editors ]─────────────────────────────────────────────────────────────────
 brew "neovim"
@@ -72,7 +82,6 @@ brew "terraform-ls"
 brew "ansible-language-server"     # also runs ansible-lint
 brew "yaml-language-server"
 brew "lua-language-server"
-brew "marksman"                    # markdown; pulls dotnet@9, ~620MB
 brew "vscode-langservers-extracted" # provides vscode-json-language-server
 
 # ──[ Linters & Formatters ]────────────────────────────────────────────────────
@@ -96,39 +105,33 @@ cask "font-jetbrains-mono"             # unpatched — anything asking for "JetB
 cask "ghostty"           # config at .config/ghostty/config, shared with Linux
 
 # ──[ Browsers ]────────────────────────────────────────────────────────────────
-cask "firefox"
 cask "zen"
-cask "helium-browser"
 
 # ──[ Editors & IDEs ]──────────────────────────────────────────────────────────
 cask "vscodium"          # VS Code without Microsoft telemetry/branding
 cask "zed"
-cask "betterdisplay"
+cask "pycharm"
 
 # ──[ AI Tools ]────────────────────────────────────────────────────────────────
-cask "claude"
+cask "claude-code"
 cask "chatgpt"
 
 # ──[ Notes & Productivity ]────────────────────────────────────────────────────
 cask "obsidian"
 
 # ──[ Window Management ]───────────────────────────────────────────────────────
-cask "aerospace"
+cask "nikitabobko/tap/aerospace"
 
 # ──[ Media & Entertainment ]───────────────────────────────────────────────────
 cask "iina"
-cask "obs"
-cask "steam"
 
 # ──[ System Utilities ]────────────────────────────────────────────────────────
 cask "keka"
 cask "utm"
+cask "etcher"
 
 # ──[ Mac App Store ]───────────────────────────────────────────────────────────
 brew "mas"
-mas "Hidden Bar",   id: 1452453066
-mas "Codye",        id: 1516894961
 mas "WireGuard",    id: 1451685025
 mas "Wipr 2",       id: 1662217862
-mas "Amphetamine",  id: 937984704
 mas "CleanMyMac",   id: 1339170533

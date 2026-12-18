@@ -10,23 +10,27 @@
 [[ -o login ]] || source "$ZDOTDIR/.zprofile"
 
 # ──[ Plugins ]─────────────────────────────────────────────────────────────────
-# Clones in ~/.config/zsh/plugins/ (macOS) win over distro packages (Debian).
-# Every plugin is optional: RHEL packages none of them.
+# Clones in ~/.config/zsh/plugins/ win over Homebrew (macOS), which wins over
+# distro packages (Debian). Every plugin is optional: RHEL has none of them.
 #
 # Sets REPLY to the plugin's file and leaves the sourcing to the caller. Sourced
 # inside a function, a plugin's plain `typeset` would create locals.
 _find_plugin() {
   local dir
-  for dir in "$ZDOTDIR/plugins" /usr/share; do
+  for dir in "$ZDOTDIR/plugins" ${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/share} /usr/share; do
     REPLY="$dir/$1/$2"
     [[ -r "$REPLY" ]] && return 0
   done
   return 1
 }
 
-# zsh-completions must be added to fpath before compinit runs.
-[[ -d "$ZDOTDIR/plugins/zsh-completions/src" ]] &&
-  fpath=("$ZDOTDIR/plugins/zsh-completions/src" $fpath)
+# zsh-completions must be added to fpath before compinit runs. A clone keeps
+# them in src/, Homebrew at the top of its directory. :A resolves Homebrew's
+# link into its keg: compinit calls a directory insecure when its parent is
+# group-writable, as Homebrew's share is.
+if _find_plugin zsh-completions src || _find_plugin zsh-completions .; then
+  fpath=("${REPLY:A}" $fpath)
+fi
 _find_plugin zsh-autosuggestions zsh-autosuggestions.zsh && source "$REPLY"
 
 # ──[ Completion System ]───────────────────────────────────────────────────────
@@ -117,8 +121,10 @@ KEYTIMEOUT=5
 
 # ──[ Syntax Highlighting ]─────────────────────────────────────────────────────
 # Must load after all other plugins — it wraps zle widgets and will miss any
-# widgets registered after it loads.
+# widgets registered after it loads. Homebrew's formula adds a zsh- prefix that
+# the clone's directory does not have.
 if _find_plugin fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh ||
+  _find_plugin zsh-fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh ||
   _find_plugin zsh-syntax-highlighting zsh-syntax-highlighting.zsh; then
   source "$REPLY"
 fi

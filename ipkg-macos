@@ -20,13 +20,12 @@ set -eo pipefail
 trap 'printf "\n%s Something went wrong.\n" "$(FAILED)"' ERR
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
-_resolve_path() {
-  python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$1" \
-    2>/dev/null || readlink -f "$1" 2>/dev/null || printf '%s\n' "$1"
-}
-DOTFILES_DIR="$(cd "$(dirname "$(_resolve_path "${BASH_SOURCE[0]}")")" && pwd)"
+# Resolved, because ipkg runs through a link in ~/.local/bin and lib.sh sits
+# next to the real file.
+DOTFILES_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Dependency Check ]────────────────────────────────────────────────────────
