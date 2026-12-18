@@ -2,9 +2,9 @@
 
 [![built by arpatek](.assets/badge.svg)](https://arpatek.dev)
 
-Personal dotfiles for zsh, bash, tmux, Vim, Git and SSH on RHEL 10, Debian 13 and macOS.
-Configs are symlinked from this repo, and the installer detects the OS to decide what it can
-install.
+Personal dotfiles for zsh, bash, tmux, Vim, Git and SSH on RHEL 10, Debian 13, Fedora 44 or
+newer, and macOS. Configs are symlinked from this repo, and the installer detects the OS to
+decide what it can install.
 
 ---
 
@@ -14,7 +14,7 @@ install.
 git clone https://codeberg.org/arpatek/dotfiles.git ~/git/dotfiles
 cd ~/git/dotfiles
 ./install.sh --dry-run    # show what would change
-./install.sh              # server tier, zsh
+./install.sh              # server tier on Linux, workstation on macOS, zsh
 ```
 
 Run it as your own user. It asks for `sudo` only when there is something to install. A second
@@ -28,11 +28,11 @@ Each tier includes the one before it. Pick one:
 |---|---|
 | `minimal` | zsh, Vim, tmux, Git, curl and their configs |
 | `server` (default) | adds fzf, bat, ripgrep, fd, jq, rsync, btop, ncdu, eza, zoxide, starship, zsh plugins, `lpu` |
-| `workstation` | not built yet |
+| `workstation` | Fedora and macOS: adds Neovim, nvim-arpa and its language servers, linters and formatters, Ghostty, lazygit, JetBrains Mono Nerd Font, `ipkg` |
 
 | Option | Effect |
 |---|---|
-| `--bash` | bash becomes the login shell, and zsh is skipped |
+| `--bash` | bash becomes the login shell, and zsh is skipped. Linux only |
 | `--dry-run` | prints every command instead of running it |
 
 Switching tier or shell is another run. Links the new choice does not use are removed, and
@@ -40,23 +40,44 @@ packages stay.
 
 ### What each distro supports
 
-Anything other than RHEL 10 or Debian 13 is refused before the first change.
+Anything other than RHEL 10, Debian 13 or Fedora 44 and newer is refused before the first change,
+and so is Rawhide.
 
-| | RHEL 10 | Debian 13 |
-|---|---|---|
-| `minimal` | Red Hat repos only | all packaged |
-| `server` | EPEL, enabled when needed | all packaged |
-| eza, zoxide, starship, zsh plugins | not packaged, skipped | packaged |
+| | RHEL 10 | Debian 13 | Fedora |
+|---|---|---|---|
+| `minimal` | Red Hat repos only | all packaged | all packaged |
+| `server` | EPEL, enabled when needed | all packaged | all packaged but starship |
+| eza, zoxide, starship, zsh plugins | not packaged, skipped | packaged | starship skipped |
+| `workstation` | refused | refused | Fedora repos, Ghostty's COPR, npm, pinned downloads |
 
-Nothing is downloaded from outside the package repos. Every config checks for a tool before
-using it, so a skipped one costs a feature and not an error: without starship, for example,
-both shells draw the same prompt themselves.
+`minimal` and `server` download nothing from outside the package repos. Every config checks for
+a tool before using it, so a skipped one costs a feature and not an error: without starship, for
+example, both shells draw the same prompt themselves.
+
+On Fedora, `workstation` installs four language servers from npm at exact versions into
+`~/.local`, and lua-language-server, StyLua, shfmt, terraform-ls and the font from
+`linux/downloads.conf`, each checked against a SHA-256 kept in the repo. A mismatch stops the
+install before anything is unpacked. Node is `nodejs24`, because ansible-language-server needs
+24 or newer; it replaces Fedora's default `nodejs` and `nodejs-npm` if they are installed.
 
 ### macOS
 
-`install.sh` hands over to `macos/install.sh`, which installs Homebrew, the `Brewfile`, the zsh
-and tmux plugins and [nvim-arpa](https://codeberg.org/arpatek/nvim-arpa). The tiers do not
-apply there.
+macOS has one tier, `workstation`, and keeps zsh as the login shell. On a Mac that only has
+Apple's bash 3.2, `macos/bootstrap.sh` installs the Command Line Tools, Homebrew and Homebrew's
+bash first, then runs `install.sh` again with that bash.
+
+| Part | How |
+|---|---|
+| Links | `macos/links.conf`. `mpu` and `ipkg` go in `~/.local/bin` |
+| Packages | The `Brewfile`, installed only when `brew bundle check` finds something missing, and never upgraded: that is `mpu`'s job |
+| zsh plugins | From Homebrew. Version 5's clones are moved into the backup once the formula is in place |
+| tmux theme | Cloned and held at a pinned commit |
+| [nvim-arpa](https://codeberg.org/arpatek/nvim-arpa) | Cloned into `~/.config/nvim` when that is missing, then left to its own repo |
+| Dock and menu bar | Set to auto-hide, written only when the value differs |
+| VSCodium | Extensions from `.config/vscodium/extensions.txt`, only the missing ones |
+
+`ipkg` installs and removes outside the `Brewfile`, so after a run it prints the `Brewfile`
+lines to add or remove. The file is sorted by hand and stays that way.
 
 ### root
 
@@ -74,8 +95,8 @@ shell config.
 ./uninstall.sh
 ```
 
-Asks first, then resets the login shell to bash, removes the links and puts back the files they
-replaced. Packages and shell history stay.
+Asks first, then removes the links and puts back the files they replaced. On Linux it also
+resets the login shell to bash. Packages, downloads, clones, shell history and backups stay.
 
 ### Upgrading a host from version 5
 
@@ -100,9 +121,13 @@ the clone.
 | `install.sh`, `uninstall.sh` | Entry points for every OS |
 | `linux/packages.conf` | What each tier installs, with the package name per distro |
 | `linux/links.conf` | What each tier links |
+| `linux/downloads.conf` | Workstation tools pinned by version and SHA-256 |
 | `linux/cleanup-v5.sh` | One-time cleanup after version 5 |
-| `macos/`, `os/darwin.sh`, `Brewfile` | macOS installer |
-| `lib.sh` | Shared by every script: output, `sudo`, distro detection |
+| `linux/steps.sh`, `macos/steps.sh` | How each OS installs packages and sets itself up |
+| `macos/links.conf`, `Brewfile` | What macOS links and installs |
+| `macos/bootstrap.sh` | Gets a bash 4 on a new Mac, then runs `install.sh` with it |
+| `lib.sh` | Shared by every script: output, `sudo`, OS detection, link search |
+| `tests/container.sh` | Install, rerun and uninstall checks in a throwaway container |
 | `root-setup.sh` | Config for root, as copies |
 | `lpu`, `mpu` | Package updaters for Linux and macOS |
 | `ipkg-linux`, `ipkg-macos` | Package browser. On Linux it belongs to the workstation tier |
@@ -111,10 +136,20 @@ the clone.
 | `.config/bash/`, `.bashrc`, `.bash_profile` | bash. The two files in `~` only load the real ones |
 | `.config/tmux/`, `.config/vim/`, `.config/git/`, `.ssh/` | One tool each |
 | `.config/starship*.toml` | Prompt, with a variant for `sysadmin` |
-| `.config/{ghostty,zed,vscodium,nvim,lazygit,fastfetch}/`, `.config/curlrc`, `.aerospace.toml` | Workstation configs, linked on macOS |
+| `.config/{ghostty,lazygit}/`, `.config/curlrc`, `.editorconfig` | Workstation configs, Fedora and macOS |
+| `.config/{zed,vscodium,fastfetch}/`, `.aerospace.toml` | Workstation configs, macOS only |
 
 To add a tool, add a row to `linux/packages.conf`. Use `-` for a distro that does not package
-it, and `epel:` for a RHEL package from EPEL.
+it, `epel:` for a RHEL package from EPEL, and on Fedora `copr:OWNER/PROJECT:PACKAGE`,
+`swap:PACKAGE` or `npm:PACKAGE@VERSION`. Pinned downloads go in `linux/downloads.conf`. On
+macOS, add it to the `Brewfile`.
+
+Test a change on a lab host with podman, not on a machine whose home holds real dotfiles:
+
+```bash
+./tests/container.sh registry.fedoraproject.org/fedora:45 workstation
+./tests/container.sh docker.io/library/debian:13 server --bash
+```
 
 ---
 
@@ -177,7 +212,7 @@ both   .config/shell/env        editor, umask, pager, man
 | `v` / `y` in copy mode | Select / copy |
 
 macOS uses [tokyo-night-tmux](https://github.com/janoamaral/tokyo-night-tmux) for the status
-bar. Servers get a plain bar in the same colors.
+bar, and so does the Fedora workstation tier. Servers get a plain bar in the same colors.
 
 ---
 
@@ -226,4 +261,6 @@ so fix the repo and run it again.
 
 **macOS PATH order.** `/etc/zprofile` runs `path_helper`, which reorders PATH at login. PATH is
 built in `.zprofile` because that runs afterwards. Moving it to `.zshenv` would put `/usr/bin`
-first.
+first. `path_helper` also adds Homebrew from `/etc/paths.d/homebrew`, behind `/usr/local/bin`,
+and `brew shellenv` then leaves PATH alone, so both shells move Homebrew's bin to the front
+themselves.

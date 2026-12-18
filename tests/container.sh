@@ -82,7 +82,8 @@ export DEBIAN_FRONTEND=noninteractive
 if command -v apt-get >/dev/null; then
   apt-get update -qq && apt-get install -y -qq sudo passwd findutils diffutils tar >/dev/null
 else
-  dnf install -y -q sudo shadow-utils findutils diffutils util-linux tar >/dev/null
+  # By path: Fedora moved script out of util-linux into util-linux-script.
+  dnf install -y -q sudo shadow-utils findutils diffutils util-linux /usr/bin/script tar >/dev/null
 fi </dev/null || { printf "FAIL  container setup\n"; exit 1; }
 
 useradd -m -s /bin/bash tester
@@ -103,7 +104,8 @@ if as_tester "./install.sh $tier $flags" >/tmp/install.log 2>&1; then
 else
   fail "install exits 0"; cat /tmp/install.log; printf "%d failed\n" "$failures"; exit 1
 fi
-grep -E '^\S+ (Not supported|Installing)' /tmp/install.log | sed 's/^/      /'
+# dnf5 progress lines start with [n/N] and say Installing too.
+grep -E '^\S+ (Not supported|Installing)' /tmp/install.log | grep -v '^\[' | sed 's/^/      /'
 
 dangling="$(find /home/tester -xtype l -print)"
 if [[ -z "$dangling" ]]; then pass "no dangling links"; else fail "no dangling links"; printf "%s\n" "$dangling"; fi
@@ -114,9 +116,15 @@ if ! grep -q '\[dry-run\]' /tmp/rerun.log; then pass "rerun proposes nothing"; e
 # script gives the shell a terminal: without one zsh cannot start its line
 # editor and bash has no job control, and both say so on stderr.
 login_shell="$(awk -F: '$1 == "tester" { print $7 }' /etc/passwd)"
-su - tester -c "script -qec 'TERM=xterm-256color $login_shell -lic exit 2>/tmp/shell.err' /dev/null" >/dev/null
-# bash prints "logout" on stderr whenever a login shell exits.
-errors="$(grep -vx logout /tmp/shell.err || true)"
+# A shell that never ran leaves no shell.err, which must not read as clean.
+if su - tester -c "script -qec 'TERM=xterm-256color $login_shell -lic exit 2>/tmp/shell.err' /dev/null" \
+  >/dev/null 2>/tmp/su.err && [[ -f /tmp/shell.err ]]; then
+  # bash prints "logout" on stderr whenever a login shell exits.
+  errors="$(grep -vx logout /tmp/shell.err || true)"
+else
+  errors="$(cat /tmp/su.err)"
+  errors="${errors:-the login shell did not run}"
+fi
 if [[ -z "$errors" ]]; then pass "login shell $login_shell starts clean"; else fail "login shell $login_shell starts clean"; printf "%s\n" "$errors"; fi
 
 if [[ "$keep" != true ]]; then
