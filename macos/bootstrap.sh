@@ -6,10 +6,11 @@
 #              then runs install.sh again with that bash.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-18
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 #
 # install.sh runs this as: macos/bootstrap.sh INSTALL_SH [ARGUMENTS...]
+# Run directly, without INSTALL_SH, it uses the install.sh one folder up.
 #
 # Written for bash 3.2: no associative arrays, no ${var,,}, no mapfile. lib.sh
 # needs bash 4, so the output here is plain.
@@ -17,18 +18,31 @@
 set -eo pipefail
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\nbootstrap.sh failed at line %s. Aborting.\n" "$LINENO" >&2' ERR
+trap 'printf "\nbootstrap.sh failed at %s line %s. Aborting.\n" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Arguments ]───────────────────────────────────────────────────────────────
-INSTALL_SH="$1"
-shift
+case "${1:-}" in
+  *install.sh)
+    INSTALL_SH="$1"
+    shift
+    ;;
+  *) INSTALL_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/install.sh" ;;
+esac
 
-# A dry run installs nothing, and neither does --help: asking how the installer
-# works should not open the Xcode installer.
+# Checked here, before anything is installed: install.sh would refuse anything
+# else on macOS, after Homebrew and bash were already in place. A dry run
+# installs nothing, and neither does --help: asking how the installer works
+# should not open the Xcode installer.
 LOOK_ONLY=false
 for arg in "$@"; do
   case "$arg" in
+    workstation) ;;
     -n | --dry-run | -h | --help) LOOK_ONLY=true ;;
+    *)
+      printf "Unknown option for macOS: %s\n" "$arg" >&2
+      printf "Usage: install.sh [workstation] [-n|--dry-run] [-h|--help]\n" >&2
+      exit 1
+      ;;
   esac
 done
 
@@ -78,7 +92,7 @@ if $LOOK_ONLY; then
 fi
 
 # The installer is a dialog that returns at once. Version 5 waited for it in a
-# loop that never ended if the dialog was cancelled.
+# loop that never ended if the dialog was canceled.
 if ! $has_clt; then
   xcode-select --install
   printf "Finish the Command Line Tools installer that just opened, then run install.sh again.\n"
