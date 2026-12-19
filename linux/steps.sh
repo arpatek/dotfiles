@@ -57,12 +57,24 @@ enable_epel() {
 }
 
 # dnf5 keeps the copr command in dnf5-plugins, which a minimal install lacks.
+# $1 is OWNER/PROJECT, $2 the packages packages.conf takes from it. A COPR can
+# ship any package name, Fedora's own included, so dnf may take only those
+# from it.
+#
+# dnf5 5.4 also writes a vendor policy that lets the COPR replace Fedora's
+# packages and Fedora's replace the COPR's. A new package needs neither, and on
+# a host that turned allow_vendor_change off the policy would override that, so
+# it goes. Removed rather than declined with --vendor-change, which older dnf5
+# does not know.
 enable_copr() {
+  local repo_id="copr:copr.fedorainfracloud.org:${1/\//:}"
   if ! rpm -q dnf5-plugins >/dev/null 2>&1; then
     run $SUDO dnf install -y --setopt=install_weak_deps=False dnf5-plugins || return 1
   fi
-  printf "%s Enabling COPR %s\n" "$(PLUS)" "$1"
+  printf "%s Enabling COPR %s for %s\n" "$(PLUS)" "$1" "$2"
   run $SUDO dnf copr enable -y "$1" || return 1
+  run $SUDO rm -f "/etc/dnf/vendors.d/i_$repo_id.conf" "/etc/dnf/vendors.d/o_$repo_id.conf" || return 1
+  run $SUDO dnf config-manager setopt "$repo_id.includepkgs=$2" || return 1
 }
 
 # Failures are returned explicitly: this is called with ||, which turns off
@@ -93,7 +105,7 @@ install_packages() {
       epel:*) needs_epel=true ;;
       copr:*)
         repo="${pkg#copr:}"
-        coprs["${repo%:*}"]=1
+        coprs["${repo%:*}"]+="${coprs[${repo%:*}]:+,}$name"
         ;;
       swap:*)
         swaps+=("$name")
@@ -126,7 +138,7 @@ install_packages() {
       rhel | fedora)
         if $needs_epel; then enable_epel || return 1; fi
         for repo in "${!coprs[@]}"; do
-          enable_copr "$repo" || return 1
+          enable_copr "$repo" "${coprs[$repo]}" || return 1
         done
         run $SUDO dnf install -y --setopt=install_weak_deps=False "${missing[@]}" || return 1
         ;;
