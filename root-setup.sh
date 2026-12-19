@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Script Name: root-setup.sh
-# Description: Installs the shell and editor config for root, as copies rather
-#              than symlinks. Run with sudo from a user's clone.
+# Description: Installs the shell and editor config for root on Linux, as
+#              copies rather than symlinks. Run with sudo from a user's clone.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-10-01
-# Version: 1.1
+# Version: 1.2
 # =============================================================================
 #
 # Why a separate script, and why copies.
@@ -23,22 +23,51 @@
 # Usage:
 #   sudo ./root-setup.sh
 #
-# Removal:
-#   sudo rm -rf /root/.bashrc /root/.bash_profile /root/.config/bash \
-#               /root/.config/shell /root/.vim/vimrc
+# Removal (~root is root's home, usually /root):
+#   sudo rm -rf ~root/.bashrc ~root/.bash_profile ~root/.config/bash \
+#               ~root/.config/shell ~root/.vim/vimrc ~root/.virc ~root/.zshrc
 
-set -eo pipefail
+# ──[ Bash Version Check ]──────────────────────────────────────────────────────
+if ((BASH_VERSINFO[0] < 4)); then
+  printf "root-setup.sh requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
+  exit 1
+fi
+
+# -E so the ERR trap also fires for failures inside functions.
+set -Eeo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
+# shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s root setup failed. Aborting.\n" "$(FAILED)"' ERR
+trap 'printf "\n%s root setup failed at %s line %s. Aborting.\n" "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
+
+# ──[ Argument Parsing ]────────────────────────────────────────────────────────
+usage() {
+  printf "Usage: sudo ./root-setup.sh [OPTIONS]\n"
+  printf "Copies the bash and vim config into root's home.\n"
+  printf "Options:\n"
+  printf "  -h, --help      Show this help message\n"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    *) printf "Unknown option: %s\n" "$1" >&2; usage >&2; exit 1 ;;
+  esac
+  # shellcheck disable=SC2317  # every option exits for now
+  shift
+done
 
 # ──[ Preconditions ]───────────────────────────────────────────────────────────
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  printf "%s Linux only: macOS root runs /bin/sh, which reads none of this, and sudo -s keeps your HOME and your own config\n" "$(FAILED)" >&2
+  exit 1
+fi
 if ((EUID != 0)); then
   printf "%s Must run as root: sudo %s\n" "$(FAILED)" "$0" >&2
   exit 1
@@ -66,7 +95,9 @@ copy() {
     return
   fi
 
-  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
+  # A link is replaced even when it reads the same: root's config must not
+  # follow a file someone else can edit.
+  if [[ -f "$dst" && ! -L "$dst" ]] && cmp -s "$src" "$dst"; then
     printf "%s Already current: %s\n" "$(COMPLETE)" "${dst#"$ROOT_HOME"/}"
     return
   fi
@@ -101,25 +132,42 @@ copy "$DOTFILES_DIR/.config/bash/bashrc" "$ROOT_HOME/.config/bash/bashrc"
 copy "$DOTFILES_DIR/.config/bash/bash_profile" "$ROOT_HOME/.config/bash/bash_profile"
 copy "$DOTFILES_DIR/.config/bash/bash_aliases" "$ROOT_HOME/.config/bash/bash_aliases"
 
-# Shared with zsh, though root never runs zsh.
+# Shared with zsh in a user's config. root's zsh reads only its .zshrc below.
 copy "$DOTFILES_DIR/.config/shell/env" "$ROOT_HOME/.config/shell/env"
 copy "$DOTFILES_DIR/.config/shell/aliases" "$ROOT_HOME/.config/shell/aliases"
+copy "$DOTFILES_DIR/.config/shell/os.d/linux" "$ROOT_HOME/.config/shell/os.d/linux"
 
-case "$(uname -s)" in
-Linux) copy "$DOTFILES_DIR/.config/shell/os.d/linux" "$ROOT_HOME/.config/shell/os.d/linux" ;;
-Darwin) copy "$DOTFILES_DIR/.config/shell/os.d/darwin" "$ROOT_HOME/.config/shell/os.d/darwin" ;;
-esac
-
-# vim, not nvim: root edits config files, and vi is what a rescue shell has.
+# vim's config. .config/shell/env makes nvim root's EDITOR wherever nvim is
+# installed, as on a Fedora workstation, and nvim does not read this file; vim
+# and vi are what servers and rescue shells have. On RHEL and Fedora `vi` is
+# vim-minimal, which reads ~/.virc instead.
 copy "$DOTFILES_DIR/.config/vim/vimrc" "$ROOT_HOME/.vim/vimrc"
+copy "$DOTFILES_DIR/.config/vim/vimrc" "$ROOT_HOME/.virc"
+
+# `sudo -s` from a zsh user starts zsh as root with HOME set to root's, where
+# it finds no config: no red prompt, and the user's umask 027. This gives it
+# both, and the same prompt shape as bashrc's root prompt.
+if command -v zsh >/dev/null 2>&1; then
+  root_zshrc="$(mktemp)"
+  trap 'rm -f "$root_zshrc"' EXIT
+  cat >"$root_zshrc" <<'ZSHRC'
+# root's zsh, for `sudo -s` from a zsh user. A copy made by root-setup.sh in
+# the dotfiles repo; change it there.
+umask 022
+PROMPT=$'%F{#4C566A}┌─[%B%F{#E67E80}%n%b%F{#4C566A}@%B%F{#E67E80}%m%b%F{#4C566A}][%B%F{#85C0B1}%~%b%F{#4C566A}]\n└─▪%F{#E67E80}%#%f '
+ZSHRC
+  copy "$root_zshrc" "$ROOT_HOME/.zshrc"
+fi
 
 # ──[ Deliberately Absent ]─────────────────────────────────────────────────────
-# No zsh, no plugins, no starship config, no fonts, no packages, and no chsh.
-# root's prompt is the plain red PS1 in bashrc's EUID branch, which evaluates
-# no third-party tooling — starship, fzf and zoxide would each run as root on
-# every prompt. root's login shell stays the system default so a rescue boot
-# lands somewhere that exists.
+# No zsh config past the prompt and umask, no plugins, no starship config, no
+# fonts, no packages, and no chsh. root's prompt is the plain red PS1 in
+# bashrc's EUID branch, which evaluates no third-party tooling — starship, fzf
+# and zoxide would each run as root on every prompt. root's login shell stays
+# the system default so a rescue boot lands somewhere that exists.
 
 printf "\n%s root config installed\n" "$(COMPLETE)"
-[[ -d "$BACKUP_DIR" ]] && printf "%s Replaced files are in %s\n" "$(PLUS)" "$BACKUP_DIR"
+if [[ -d "$BACKUP_DIR" ]]; then
+  printf "%s Replaced files are in %s\n" "$(PLUS)" "$BACKUP_DIR"
+fi
 printf "%s Re-run after changing the shell config — these are copies, not links\n" "$(PLUS)"
