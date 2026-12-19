@@ -21,6 +21,16 @@ cd ~/git/dotfiles
 Run it as your own user. It asks for `sudo` only when there is something to install. A second
 run changes nothing.
 
+On a terminal at least 80 columns wide it opens with the arpatek wordmark and a quip. Logs,
+pipes and narrow panes get the plain output.
+
+Anything in the way of a link, a file or a link that points somewhere else, is moved to
+`~/.local/share/dotfiles_backup/` first. If a folder on the way to a link resolves into the
+clone, as a `~/.config/zsh` that links to the repo's `.config/zsh` would, it stops before the
+first change. Without a `~/.gitconfig` it creates an empty one, mode 600, so that
+`git config --global` writes there and not through the link into the repo's
+`.config/git/config`.
+
 ### Tiers
 
 Each tier includes the one before it. Pick one:
@@ -36,13 +46,18 @@ Each tier includes the one before it. Pick one:
 | `--bash` | bash becomes the login shell, and zsh is skipped. Linux only |
 | `--dry-run` | prints every command instead of running it |
 
-Switching tier or shell is another run. Links the new choice does not use are removed, and
-packages stay.
+Switching tier or shell is another run. Links into this repo that the new choice does not use
+are removed, and the newest backup of each comes back. Only destinations named by a row of
+`linux/links.conf` or `macos/links.conf` are touched, plus two that version 5 linked and no
+table has now: `~/.config/nvim/init.vim` and `~/.config/VSCodium/User/settings.json`. A link
+you made into the clone anywhere else stays. Packages stay.
 
 ### What each distro supports
 
 Anything other than RHEL 10, Debian 13 or Fedora 44 and newer is refused before the first change,
-and so is Rawhide.
+and so are Rawhide and Fedora's betas. So is image-based Fedora, such as Silverblue, Kinoite and
+the other Atomic desktops, CoreOS and IoT, where dnf cannot install packages. Fedora Asahi Remix
+counts as Fedora.
 
 | | RHEL 10 | Debian 13 | Fedora |
 |---|---|---|---|
@@ -58,22 +73,30 @@ example, both shells draw the same prompt themselves.
 On Fedora, `workstation` installs four language servers from npm at exact versions into
 `~/.local`, and lua-language-server, StyLua, shfmt, terraform-ls and the font from
 `linux/downloads.conf`, each checked against a SHA-256 kept in the repo. A mismatch stops the
-install before anything is unpacked. Node is `nodejs24`, because ansible-language-server needs
-24 or newer; it replaces Fedora's default `nodejs` and `nodejs-npm` if they are installed.
+install before anything is unpacked. The npm pin covers the named package only: its
+dependencies resolve at install time, within the ranges that package allows. Node is
+`nodejs24`, because ansible-language-server needs 24 or newer; it replaces Fedora's default
+`nodejs` and `nodejs-npm` if they are installed.
+
+Ghostty comes from the `scottames/ghostty` COPR. dnf may take only `ghostty` from it
+(`includepkgs`), and the COPR gets no vendor-change policy, so it cannot replace a Fedora
+package such as `gtk4-layer-shell`.
 
 ### macOS
 
 macOS has one tier, `workstation`, and keeps zsh as the login shell. On a Mac that only has
 Apple's bash 3.2, `macos/bootstrap.sh` installs the Command Line Tools, Homebrew and Homebrew's
-bash first, then runs `install.sh` again with that bash.
+bash first, then runs `install.sh` again with that bash. It accepts only `workstation`,
+`--dry-run` and `--help`, and checks them before it installs anything. With `--dry-run` or
+`--help` it installs nothing and lists what it would.
 
 | Part | How |
 |---|---|
 | Links | `macos/links.conf`. `mpu` and `ipkg` go in `~/.local/bin` |
-| Packages | The `Brewfile`, installed only when `brew bundle check` finds something missing, and never upgraded: that is `mpu`'s job |
+| Packages | The `Brewfile`, installed only when `brew bundle check` finds something missing, and never upgraded: that is `mpu`'s job. If `brew bundle` fails, the run lists what is still missing, finishes the other steps, and exits 1 naming the failure |
 | zsh plugins | From Homebrew. Version 5's clones are moved into the backup once the formula is in place |
 | tmux theme | Cloned and held at a pinned commit |
-| [nvim-arpa](https://codeberg.org/arpatek/nvim-arpa) | Cloned into `~/.config/nvim` when that is missing, then left to its own repo |
+| [nvim-arpa](https://codeberg.org/arpatek/nvim-arpa) | Cloned into `~/.config/nvim` when that is missing or empty, then left to its own repo |
 | Dock and menu bar | Set to auto-hide, written only when the value differs |
 | VSCodium | Extensions from `.config/vscodium/extensions.txt`, only the missing ones |
 
@@ -86,23 +109,37 @@ lines to add or remove. The file is sorted by hand and stays that way.
 sudo ./root-setup.sh
 ```
 
-Copies the bash and Vim config for root instead of linking it. A link into a user's clone would
-let anything running as that user edit what root executes. Run it again after changing the
-shell config.
+Linux only. Copies the bash and Vim config for root instead of linking it. A link into a user's
+clone would let anything running as that user edit what root executes. The vimrc also goes to
+`~/.virc`, which is what `vi` reads on RHEL and Fedora, where it is vim-minimal. Where zsh is
+installed, root also gets a short `~/.zshrc`, so `sudo -s` from a zsh user gets umask 022 and
+the red root prompt. Run it again after changing the shell config.
+
+On macOS it refuses: root's shell is `/bin/sh`, which reads none of this, and `sudo -s` keeps
+your `HOME`, so it already runs your own config.
 
 ### Uninstall
 
 ```bash
+./uninstall.sh --dry-run    # show what would change
 ./uninstall.sh
 ```
 
-Asks first, then removes the links and puts back the files they replaced. On Linux it also
-resets the login shell to bash. Packages, downloads, clones, shell history and backups stay.
+Asks first, then removes the links and puts back the files they replaced, from the newest
+backup or else `/etc/skel`. It looks only where `install.sh` links, the same rule switching
+uses. The empty `~/.gitconfig` the installer created goes too, unless something has been
+written to it.
+
+On Linux it puts back the login shell from before the first install, or bash when that shell is
+no longer in `/etc/shells`. After a version before 7.1, which kept no record, zsh becomes bash.
+It also removes `lpu`, which every user on the host shares, and the prompt says so. Packages,
+downloads, clones, shell history and backups stay.
 
 ### Upgrading a host from version 5
 
 Version 5 downloaded tools into `/usr/local` and `/opt`, where nothing updates them and where
-they hide the packaged versions.
+they hide the packaged versions. The cleanup keeps what version 7 put in the same places: the
+pinned tmux theme and a clone of nvim-arpa in `~/.config/nvim`.
 
 ```bash
 ./install.sh
@@ -127,7 +164,7 @@ the clone.
 | `linux/steps.sh`, `macos/steps.sh` | How each OS installs packages and sets itself up |
 | `macos/links.conf`, `Brewfile` | What macOS links and installs |
 | `macos/bootstrap.sh` | Gets a bash 4 on a new Mac, then runs `install.sh` with it |
-| `lib.sh` | Shared by every script: output, `sudo`, OS detection, link search |
+| `lib.sh` | Shared by every script: output, dry runs, `sudo`, OS detection, managed links, backups |
 | `tests/container.sh` | Install, rerun and uninstall checks in a throwaway container |
 | `root-setup.sh` | Config for root, as copies |
 | `lpu`, `mpu` | Package updaters for Linux and macOS |
@@ -264,6 +301,10 @@ has run.
 **A broken repo is not "unsupported".** Support is written down in `linux/packages.conf`. If
 `dnf` or `apt` fails, the installer stops and says so. The configs are already linked by then,
 so fix the repo and run it again.
+
+**macOS host name.** Without a `HostName`, macOS names itself after whatever the network calls
+it, so `%L` in `~/.ssh/config`, and with it the default key, changes with the network. Pin it
+once with `sudo scutil --set HostName "$(scutil --get LocalHostName)"`.
 
 **macOS PATH order.** `/etc/zprofile` runs `path_helper`, which reorders PATH at login. PATH is
 built in `.zprofile` because that runs afterwards. Moving it to `.zshenv` would put `/usr/bin`
