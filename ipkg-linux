@@ -129,8 +129,9 @@ fzf_args=(
   --preview-window 'down:60%:wrap'
   --color 'pointer:green,marker:green'
   --bind 'alt-p:toggle-preview'
+  # A line at a time is fzf's own shift-up/down, as in ipkg-macos, where
+  # AeroSpace holds alt-j/k.
   --bind 'alt-d:preview-half-page-down,alt-u:preview-half-page-up'
-  --bind 'alt-k:preview-up,alt-j:preview-down'
   --bind "alt-r:reload($REMOVE_SCRIPT)+change-prompt([REMOVE] > )+change-preview($PREVIEW_REMOVE)+change-header([$PKG_MGR] alt+i: install mode  tab: multi-select)"
   --bind "alt-i:reload($INSTALL_SCRIPT)+change-prompt([INSTALL] > )+change-preview($PREVIEW_INSTALL)+change-header([$PKG_MGR] alt+r: remove mode  tab: multi-select)"
 )
