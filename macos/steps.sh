@@ -3,13 +3,14 @@
 # Script Name: macos/steps.sh
 # Description: Homebrew, the cleanup after version 5, Dock and menu bar
 #              defaults, and VSCodium extensions. Sourced by install.sh, which
-#              provides run, ok, need_sudo, die and backup.
+#              provides need_sudo, die and backup; lib.sh provides run, ok and
+#              remove_v5_brew_links.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-18
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 
-# DRY_RUN and DOTFILES_DIR come from install.sh.
+# DOTFILES_DIR and DRY_RUN come from install.sh.
 # shellcheck disable=SC2153,SC2154
 
 # ──[ Homebrew ]────────────────────────────────────────────────────────────────
@@ -73,35 +74,27 @@ ZSH_PLUGIN_CLONES=(
 )
 
 retire_zsh_plugin_clones() {
-  local prefix pair clone plugins="$HOME/.config/zsh/plugins"
+  local prefix pair clone entry plugins="$HOME/.config/zsh/plugins"
+  local -A moved=()
+  if [[ ! -d "$plugins" ]]; then return 0; fi
   prefix="$(brew --prefix)"
   for pair in "${ZSH_PLUGIN_CLONES[@]}"; do
     clone="$plugins/${pair%%:*}"
     if [[ -d "$clone" && -d "$prefix/share/${pair#*:}" ]]; then
       printf "%s %s comes from Homebrew now, moving the clone aside\n" \
         "$(PLUS)" "${pair%%:*}"
-      backup "$clone"
+      backup "$clone" || return 1
+      moved["$clone"]=1
     fi
   done
-  # Only version 5 put anything there. Anything else keeps the folder.
-  if [[ -d "$plugins" && -z "$(ls -A "$plugins")" ]]; then
-    run rmdir "$plugins"
-    ok "Removed the empty ~/.config/zsh/plugins"
-  fi
-}
-
-# Version 5 linked mpu and ipkg into Homebrew's bin. links.conf puts them in
-# ~/.local/bin now. Only links into this clone go, compared without case as
-# the file system does: ~/git/dotfiles and ~/Git/dotfiles are one place.
-remove_v5_brew_links() {
-  local bin target
-  for bin in /opt/homebrew/bin/{mpu,ipkg} /usr/local/bin/{mpu,ipkg}; do
-    target="$(readlink "$bin" || true)"
-    if [[ "${target,,}" == "${DOTFILES_DIR,,}"/* ]]; then
-      run rm "$bin"
-      ok "Removed version 5's %s" "$bin"
-    fi
+  # Only version 5 put anything there. Anything else keeps the folder. Counted
+  # from what was moved rather than from the folder, so a dry run, which moves
+  # nothing, proposes the same rmdir as the real run.
+  for entry in "$plugins"/* "$plugins"/.[!.]*; do
+    if [[ (-e "$entry" || -L "$entry") && -z "${moved[$entry]:-}" ]]; then return 0; fi
   done
+  run rmdir "$plugins"
+  ok "Removed the empty ~/.config/zsh/plugins"
 }
 
 # ──[ Desktop Defaults ]────────────────────────────────────────────────────────

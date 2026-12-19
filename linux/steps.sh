@@ -2,17 +2,22 @@
 # =============================================================================
 # Script Name: linux/steps.sh
 # Description: Linux packages, pinned downloads, lpu and the login shell.
-#              Sourced by install.sh, which provides run, ok, need_sudo, table,
-#              wants and link.
+#              Sourced by install.sh, which provides need_sudo, table, wants,
+#              link and die; lib.sh provides run, ok and login_shell_of.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.1
+# Version: 1.2
 # =============================================================================
 
-# TIER, DISTRO, LOGIN_SHELL, DRY_RUN and SUDO come from install.sh and lib.sh.
+# TIER, DISTRO, DISTRO_VERSION, LOGIN_SHELL, DRY_RUN and DOTFILES_DIR come from
+# install.sh; SUDO, BACKUP_ROOT and LOGIN_SHELL_RECORD from lib.sh.
 # shellcheck disable=SC2153,SC2154
 
 LPU_DIR="/usr/local/lib/dotfiles"
+
+# Package names this run installs, so a dry run can propose what depends on
+# them as the real run will do it.
+declare -A INSTALLING=()
 
 # ──[ Packages ]────────────────────────────────────────────────────────────────
 pkg_installed() {
@@ -96,6 +101,7 @@ install_packages() {
         ;;
     esac
     missing+=("$name")
+    INSTALLING["$name"]=1
   done < <(table packages)
 
   if ((${#unsupported[@]} > 0)); then
@@ -142,12 +148,14 @@ install_packages() {
 }
 
 # Debian renames two binaries to avoid clashes with other packages. The configs
-# use the upstream names.
+# use the upstream names. Each entry is binary:link:package; a dry run counts
+# the package this run installs as there.
 link_debian_names() {
-  local pair
-  for pair in batcat:bat fdfind:fd; do
-    if [[ -x "/usr/bin/${pair%:*}" ]]; then
-      link "/usr/bin/${pair%:*}" "$HOME/.local/bin/${pair#*:}"
+  local entry bin name pkg
+  for entry in batcat:bat:bat fdfind:fd:fd-find; do
+    IFS=: read -r bin name pkg <<<"$entry"
+    if [[ -x "/usr/bin/$bin" ]] || { $DRY_RUN && [[ -n "${INSTALLING[$pkg]:-}" ]]; }; then
+      link "/usr/bin/$bin" "$HOME/.local/bin/$name" "/usr/bin/$bin" || return 1
     fi
   done
 }
@@ -190,6 +198,11 @@ install_download() {
       ;;
   esac
 
+  # Left by a run that was interrupted before its RETURN trap could clean up.
+  for old in "${dest%/*}/.$tool."*; do
+    if [[ -d "$old" ]]; then run rm -rf "$old" || return 1; fi
+  done
+
   if [[ ! -d "$dest" ]]; then
     fresh=true
     if $DRY_RUN; then
@@ -218,10 +231,12 @@ install_download() {
     fi
   fi
 
-  if [[ "$kind" == bin ]]; then link "$dest/$pattern" "$HOME/.local/bin/$tool"; fi
+  if [[ "$kind" == bin ]]; then
+    link "$dest/$pattern" "$HOME/.local/bin/$tool" "${dest%/*}/$tool-" || return 1
+  fi
   for old in "${dest%/*}/$tool-"[0-9]*; do
     if [[ "$old" == "$dest" || ! -d "$old" ]]; then continue; fi
-    run rm -rf "$old"
+    run rm -rf "$old" || return 1
     ok "Removed ~/%s" "${old#"$HOME"/}"
   done
   if [[ "$kind" == font ]] && $fresh; then
@@ -247,8 +262,12 @@ install_downloads() {
 
 # ──[ lpu ]─────────────────────────────────────────────────────────────────────
 # Copied and owned by root. A link into the clone would let anything running as
-# this user change what the next `sudo lpu` executes.
+# this user change what the next `sudo lpu` executes. A source that is itself a
+# link is refused: install would copy, as root, whatever file it points at.
 install_lpu() {
+  if [[ -L "$DOTFILES_DIR/lpu" || -L "$DOTFILES_DIR/lib.sh" ]]; then
+    die "lpu or lib.sh in $DOTFILES_DIR is a link. Root copies what a link points at, so restore the files from git."
+  fi
   if cmp -s "$DOTFILES_DIR/lpu" "$LPU_DIR/lpu" &&
     cmp -s "$DOTFILES_DIR/lib.sh" "$LPU_DIR/lib.sh" &&
     [[ "$(readlink -f /usr/local/bin/lpu)" == "$LPU_DIR/lpu" ]]; then
@@ -263,12 +282,25 @@ install_lpu() {
 }
 
 # ──[ Login Shell ]─────────────────────────────────────────────────────────────
+# Only the first change is recorded: after a later switch, the shell to go back
+# to is still the one from before the dotfiles.
+record_login_shell() {
+  if [[ -e "$LOGIN_SHELL_RECORD" ]]; then return 0; fi
+  if $DRY_RUN; then
+    printf "%s [dry-run] record %s as the login shell to restore, in %s\n" \
+      "$(PLUS)" "$1" "$LOGIN_SHELL_RECORD"
+    return 0
+  fi
+  mkdir -p "$BACKUP_ROOT"
+  printf "%s\n" "$1" >"$LOGIN_SHELL_RECORD"
+}
+
 set_login_shell() {
   local user current wanted
   # id and passwd, not $USER and $SHELL: the first is unset in containers, the
   # second still holds the old value after a change.
   user="$(id -un)"
-  current="$(awk -F: -v u="$user" '$1 == u { print $7 }' /etc/passwd)"
+  current="$(login_shell_of "$user")"
   case "$LOGIN_SHELL" in
     zsh)  wanted="/usr/bin/zsh" ;;
     bash) wanted="/bin/bash" ;;
@@ -284,6 +316,7 @@ set_login_shell() {
     die "$wanted is missing, so the login shell stays $current"
   fi
   need_sudo
+  record_login_shell "$current"
   run $SUDO usermod --shell "$wanted" "$user"
   ok "Login shell set to %s" "$wanted"
 }
@@ -291,7 +324,7 @@ set_login_shell() {
 # ──[ Entry Points ]────────────────────────────────────────────────────────────
 os_packages() {
   install_packages || return 1
-  if [[ "$DISTRO" == "debian" ]]; then link_debian_names; fi
+  if [[ "$DISTRO" == "debian" ]]; then link_debian_names || return 1; fi
   if wants workstation any; then install_downloads || return 1; fi
 }
 

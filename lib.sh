@@ -2,8 +2,8 @@
 # =============================================================================
 # Script Name: lib.sh
 # Description: Shared utilities for dotfiles scripts: ANSI colors, status
-#              decorations, privilege escalation, OS detection, link search,
-#              prompting and sudo session caching.
+#              decorations, privilege escalation, OS detection, managed links,
+#              backups, prompting and sudo session caching.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
 # Version: 2.1
@@ -29,6 +29,24 @@ COMPLETE() { printf "%s[%s*%s]%s" "${C[yellow]}" "${C[blue]}"   "${C[yellow]}" "
 FAILED()   { printf "%s[%s!%s]%s" "${C[yellow]}" "${C[red]}"    "${C[yellow]}" "${C[reset]}"; }
 # #79be9a — sage green from arpatek.dev, used for environment entry messages
 LAMBDA()   { printf "%s[%sλ%s]%s" "${C[yellow]}" $'\033[38;2;121;190;154m' "${C[yellow]}" "${C[reset]}"; }
+
+# ──[ Dry-run Helpers ]─────────────────────────────────────────────────────────
+# DRY_RUN is set by the script that sources this file.
+# shellcheck disable=SC2154
+run() {
+  if $DRY_RUN; then
+    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
+  else
+    "$@"
+  fi
+}
+
+# Reports a finished change. Silent in a dry run, where nothing was finished.
+ok() {
+  if $DRY_RUN; then return 0; fi
+  # shellcheck disable=SC2059  # the format string comes from the callers
+  printf "%s $1\n" "$(COMPLETE)" "${@:2}"
+}
 
 # ──[ Privilege Escalation ]────────────────────────────────────────────────────
 # Resolved at source time but only checked on first use, so --help and dry runs
@@ -111,22 +129,118 @@ detect_os() {
   return 1
 }
 
-# ──[ Home Links ]──────────────────────────────────────────────────────────────
-# Prints every link under $HOME whose target matches one of the patterns. Only
-# hidden top-level entries are searched, plus the one non-hidden place the
-# macOS table links into, so the walk never enters ~/Library or ~/Documents:
-# slow, and on macOS a privacy prompt for each protected folder. macOS matches
-# without case, as its file system does.
-home_links() {
-  local pattern test="-lname"
-  local -a roots=("$HOME"/.[!.]*) match=()
-  local vscodium="$HOME/Library/Application Support/VSCodium/User"
-  if [[ -d "$vscodium" ]]; then roots+=("$vscodium"); fi
-  if [[ "$(uname -s)" == "Darwin" ]]; then test="-ilname"; fi
-  for pattern in "$@"; do match+=(-o "$test" "$pattern"); done
-  find "${roots[@]}" -maxdepth 4 \
-    \( -path "$HOME/.cache" -o -path "$HOME/.local/share" \) -prune \
-    -o -type l \( "${match[@]:1}" \) -print 2>/dev/null || true
+# Prints the login shell /etc/passwd lists for a user, or nothing for an
+# account that lives elsewhere, such as FreeIPA.
+login_shell_of() {
+  awk -F: -v u="$1" '$1 == u { print $7 }' /etc/passwd
+}
+
+# ──[ Managed Links ]───────────────────────────────────────────────────────────
+# Shared with cleanup-v5.sh, which leaves alone what these put in place.
+# shellcheck disable=SC2034  # read by the scripts that source this
+TMUX_THEME_URL="https://github.com/janoamaral/tokyo-night-tmux"
+# shellcheck disable=SC2034
+TMUX_THEME_COMMIT="fe1faa1aac237d7d7b69d8fdceb55a33222c8cfb"
+# shellcheck disable=SC2034
+NVIM_CONFIG_URL="https://codeberg.org/arpatek/nvim-arpa.git"
+
+# Paths relative to $HOME that version 5.0.0 or 6.0.0 linked into the clone and
+# no links.conf row names any more. Collected from `git show` of v5.0.0's
+# install.sh, os/linux.sh and os/darwin.sh, and v6.0.0's linux/links.conf,
+# macos/install.sh and os/darwin.sh. Every other destination they linked is
+# still a row in linux/links.conf or macos/links.conf.
+RETIRED_LINKS=(
+  ".config/nvim/init.vim"               # v5 setup_nvim, init.vim fallback
+  ".config/VSCodium/User/settings.json" # v5 os/linux.sh os_link
+)
+
+# macOS compares paths without case, as its file system does: ~/git/dotfiles
+# and ~/Git/dotfiles are one place.
+CASE_FOLD=false
+if [[ "$(uname -s)" == "Darwin" ]]; then CASE_FOLD=true; fi
+
+path_key() {
+  if $CASE_FOLD; then
+    printf "%s" "${1,,}"
+  else
+    printf "%s" "$1"
+  fi
+}
+
+# Every destination, relative to $HOME, that this repo links or once linked:
+# each row of both links.conf tables, any tier or shell, plus RETIRED_LINKS.
+# Pruning and uninstalling look only here, so a link the user made into the
+# clone anywhere else is left alone. DOTFILES_DIR comes from the caller.
+managed_destinations() {
+  local conf dst
+  {
+    for conf in "$DOTFILES_DIR"/linux/links.conf "$DOTFILES_DIR"/macos/links.conf; do
+      while read -r _ _ _ dst; do
+        printf "%s\n" "$dst"
+      done < <(grep -vE '^[[:space:]]*(#|$)' "$conf" || true)
+    done
+    printf "%s\n" "${RETIRED_LINKS[@]}"
+  } | sort -u
+}
+
+# True when $1 is a link whose target starts with $2, which defaults to the
+# clone.
+links_into() {
+  local target prefix="${2:-$DOTFILES_DIR/}"
+  [[ -L "$1" ]] || return 1
+  target="$(readlink "$1")"
+  [[ "$(path_key "$target")" == "$(path_key "$prefix")"* ]]
+}
+
+# ──[ Backups ]─────────────────────────────────────────────────────────────────
+# install.sh moves what it replaces to BACKUP_ROOT/YYYYMMDD_HHMMSS_PID/, under
+# its path relative to $HOME.
+BACKUP_ROOT="$HOME/.local/share/dotfiles_backup"
+# The login shell before install.sh first changed it, for uninstall.sh.
+# shellcheck disable=SC2034
+LOGIN_SHELL_RECORD="$BACKUP_ROOT/login-shell"
+
+# Prints the backup folders, newest first. Silent when there are none.
+backup_dirs() {
+  if [[ ! -d "$BACKUP_ROOT" ]]; then return 0; fi
+  { find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | sort -r
+}
+
+# Puts back the newest backup of a path relative to $HOME, or the distro's
+# default from /etc/skel. The caller has just removed what was there; a path
+# that is somehow taken again is left alone. A dry run cannot see the removal,
+# so it does not check.
+#
+# A backup that links into this clone was set aside by a run from another
+# clone. Putting it back would undo the removal, so the one before it is used.
+restore() {
+  local rel="$1" dir
+  if ! $DRY_RUN && [[ -e "$HOME/$rel" || -L "$HOME/$rel" ]]; then return 0; fi
+  while IFS= read -r dir; do
+    if links_into "$dir/$rel"; then continue; fi
+    if [[ -e "$dir/$rel" || -L "$dir/$rel" ]]; then
+      run cp -a "$dir/$rel" "$HOME/$rel" || return 1
+      ok "Restored ~/%s" "$rel"
+      return 0
+    fi
+  done < <(backup_dirs)
+  if [[ -f "/etc/skel/$rel" ]]; then
+    run cp "/etc/skel/$rel" "$HOME/$rel" || return 1
+    ok "Restored ~/%s from /etc/skel" "$rel"
+  fi
+}
+
+# ──[ Version 5 Homebrew Links ]────────────────────────────────────────────────
+# Version 5 linked mpu and ipkg into Homebrew's bin, outside $HOME. Only links
+# into this clone go.
+remove_v5_brew_links() {
+  local bin
+  for bin in /opt/homebrew/bin/{mpu,ipkg} /usr/local/bin/{mpu,ipkg}; do
+    if links_into "$bin"; then
+      run rm "$bin" || return 1
+      ok "Removed version 5's %s" "$bin"
+    fi
+  done
 }
 
 # ──[ Prompting ]───────────────────────────────────────────────────────────────

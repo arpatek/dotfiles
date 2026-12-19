@@ -6,7 +6,7 @@
 #              packages get there is in <os>/steps.sh.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 7.0
+# Version: 7.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -25,14 +25,16 @@ set -Eeo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_DIR="$HOME/.local/share/dotfiles_backup/$(date +%Y%m%d_%H%M%S)"
 
 # ──[ Shared Utilities ]────────────────────────────────────────────────────────
 # shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
+# The PID keeps two runs in the same second apart.
+BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d_%H%M%S)_$$"
+
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Installation failed at line %s. Aborting.\n" "$(FAILED)" "$LINENO" >&2' ERR
+trap 'printf "\n%s Installation failed at %s line %s. Aborting.\n" "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 die() {
   printf "%s %s\n" "$(FAILED)" "$1" >&2
@@ -73,7 +75,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ──[ Preconditions ]───────────────────────────────────────────────────────────
-# Everything that can refuse to run does so here, before the first change.
+# Everything that can refuse to run does so here or at the top of Main, before
+# the first change.
 detect_os || exit 1
 ((EUID != 0)) || die "Run this as your own user. For root's config on Linux: sudo ./root-setup.sh"
 case "$OS" in
@@ -91,21 +94,6 @@ case "$OS" in
 esac
 
 # ──[ Helpers ]─────────────────────────────────────────────────────────────────
-run() {
-  if $DRY_RUN; then
-    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
-  else
-    "$@"
-  fi
-}
-
-# Reports a finished change. Silent in a dry run, where nothing was finished.
-ok() {
-  if $DRY_RUN; then return 0; fi
-  # shellcheck disable=SC2059  # the format string comes from the callers
-  printf "%s $1\n" "$(COMPLETE)" "${@:2}"
-}
-
 # Asked for on first use, so a run with nothing to install needs no password.
 SUDO_READY=false
 need_sudo() {
@@ -115,7 +103,7 @@ need_sudo() {
 }
 
 table() {
-  grep -vE '^[[:space:]]*(#|$)' "$DOTFILES_DIR/$OS/$1.conf"
+  grep -vE '^[[:space:]]*(#|$)' "$DOTFILES_DIR/$OS/$1.conf" || true
 }
 
 # True when a table row applies to the chosen tier and shell.
@@ -127,14 +115,28 @@ wants() {
 # ──[ Links ]───────────────────────────────────────────────────────────────────
 declare -A WANTED=()
 LINKS_CURRENT=0
+CLONE_REAL="$(cd "$DOTFILES_DIR" && pwd -P)"
+
+# Dies when the nearest existing folder above a destination is inside the
+# clone, as with a ~/.config/zsh that links to the repo's .config/zsh. Backing
+# up ~/.config/zsh/.zshrc would then move the repo's own file out of the clone.
+check_parent() {
+  local dir
+  dir="$(dirname "$1")"
+  while [[ ! -d "$dir" ]]; do dir="$(dirname "$dir")"; done
+  dir="$(cd "$dir" && pwd -P)"
+  if [[ "$(path_key "$dir")/" == "$(path_key "$CLONE_REAL")/"* ]]; then
+    die "$1 would land inside this repo: $dir is part of the clone. Remove the link that leads there and run this again."
+  fi
+}
 
 # Moves the file aside under its path relative to $HOME, so git/config and
 # ssh/config cannot overwrite each other and uninstall.sh knows where it goes.
 backup() {
   local target="$1"
   local dest="$BACKUP_DIR/${target#"$HOME"/}"
-  run mkdir -p "$(dirname "$dest")"
-  run mv "$target" "$dest"
+  run mkdir -p "$(dirname "$dest")" || return 1
+  run mv "$target" "$dest" || return 1
   ok "Backed up ~/%s" "${target#"$HOME"/}"
 }
 
@@ -142,30 +144,29 @@ backup() {
 # its file system ignores it, so ~/git/dotfiles and ~/Git/dotfiles are one place
 # and should not relink everything.
 links_to() {
-  local dst="$1" src="$2" current
+  local dst="$1" src="$2"
   [[ -L "$dst" ]] || return 1
-  current="$(readlink "$dst")"
-  if [[ "$OS" == "macos" ]]; then
-    [[ "${current,,}" == "${src,,}" ]]
-  else
-    [[ "$current" == "$src" ]]
-  fi
+  [[ "$(path_key "$(readlink "$dst")")" == "$(path_key "$src")" ]]
 }
 
+# $3 is where a link of ours points, so it is replaced rather than backed up:
+# the clone by default, a download folder or a Debian binary for the others.
+# Any other link at $2 is the user's and goes to the backup like a file.
 link() {
-  local src="$1" dst="$2"
-  WANTED["$dst"]=1
+  local src="$1" dst="$2" ours="${3:-$DOTFILES_DIR/}"
+  check_parent "$dst"
+  WANTED["$(path_key "$dst")"]=1
   if links_to "$dst" "$src"; then
     LINKS_CURRENT=$((LINKS_CURRENT + 1))
     return 0
   fi
-  if [[ -e "$dst" && ! -L "$dst" ]]; then
-    backup "$dst"
+  if [[ -e "$dst" || -L "$dst" ]] && ! links_into "$dst" "$ours"; then
+    backup "$dst" || return 1
   fi
-  run mkdir -p "$(dirname "$dst")"
+  run mkdir -p "$(dirname "$dst")" || return 1
   # -n: without it, replacing a link to a directory creates the new link inside
   # that directory and leaves the old one in place.
-  run ln -sfn "$src" "$dst"
+  run ln -sfn "$src" "$dst" || return 1
   ok "Linked ~/%s" "${dst#"$HOME"/}"
 }
 
@@ -174,25 +175,40 @@ link_configs() {
   # dst is the last field, so it keeps any spaces in the path.
   while read -r tier shell src dst; do
     if wants "$tier" "$shell"; then
-      link "$DOTFILES_DIR/$src" "$HOME/$dst"
+      link "$DOTFILES_DIR/$src" "$HOME/$dst" || return 1
     fi
   done < <(table links)
 }
 
+check_destinations() {
+  local tier shell src dst
+  while read -r tier shell src dst; do
+    if wants "$tier" "$shell"; then check_parent "$HOME/$dst"; fi
+  done < <(table links)
+  # The downloads and Debian's shims link into ~/.local/bin as well.
+  check_parent "$HOME/.local/bin/bat"
+}
+
 # Removes links into this repo that the chosen tier and shell do not use, such
-# as those left by an earlier version or a larger tier. Only links are removed.
+# as those left by an earlier version or a larger tier, and puts back what they
+# replaced. Only destinations this repo manages are looked at.
 prune_links() {
-  local dst
-  while IFS= read -r dst; do
-    [[ -z "${WANTED[$dst]:-}" ]] || continue
-    run rm "$dst"
-    ok "Removed unused link ~/%s" "${dst#"$HOME"/}"
-  done < <(home_links "$DOTFILES_DIR/*")
+  local rel dst
+  while IFS= read -r rel; do
+    dst="$HOME/$rel"
+    [[ -z "${WANTED[$(path_key "$dst")]:-}" ]] || continue
+    links_into "$dst" || continue
+    run rm "$dst" || return 1
+    ok "Removed unused link ~/%s" "$rel"
+    restore "$rel" || return 1
+  done < <(managed_destinations)
 }
 
 install_ssh_config() {
   local src="$DOTFILES_DIR/.ssh/config" dst="$HOME/.ssh/config"
-  if cmp -s "$src" "$dst"; then return 0; fi
+  # A link is replaced even when it reads the same: portal-22's edits must not
+  # go through it into the repo.
+  if [[ ! -L "$dst" ]] && cmp -s "$src" "$dst"; then return 0; fi
   if [[ -e "$dst" || -L "$dst" ]]; then
     backup "$dst"
   fi
@@ -201,11 +217,17 @@ install_ssh_config() {
   ok "Installed ~/.ssh/config"
 }
 
-# ──[ Workstation ]─────────────────────────────────────────────────────────────
-TMUX_THEME_URL="https://github.com/janoamaral/tokyo-night-tmux"
-TMUX_THEME_COMMIT="fe1faa1aac237d7d7b69d8fdceb55a33222c8cfb"
-NVIM_CONFIG_URL="https://codeberg.org/arpatek/nvim-arpa.git"
+# Without ~/.gitconfig, `git config --global` writes to ~/.config/git/config,
+# a link into this repo, and the change lands in a tracked file. git prefers
+# an existing ~/.gitconfig for writes.
+install_gitconfig() {
+  local dst="$HOME/.gitconfig"
+  if [[ -e "$dst" || -L "$dst" ]]; then return 0; fi
+  run install -m 600 /dev/null "$dst"
+  ok "Created an empty ~/.gitconfig for git config --global"
+}
 
+# ──[ Workstation ]─────────────────────────────────────────────────────────────
 # The theme runs inside every tmux server, so it is held at a reviewed commit
 # rather than whatever upstream pushed last. A clone that is not a git checkout
 # is left alone.
@@ -227,11 +249,16 @@ install_tmux_theme() {
   ok "tmux theme at %s" "${TMUX_THEME_COMMIT:0:7}"
 }
 
-# Cloned once and then left to its owner: it is a separate repo, and pulling it
-# here would overwrite work in progress.
+# Cloned into a missing or empty folder, then left to its owner: it is a
+# separate repo, and pulling it here would overwrite work in progress.
 install_nvim_config() {
   local dir="$HOME/.config/nvim"
-  if [[ -e "$dir" ]]; then return 0; fi
+  if [[ -e "$dir" || -L "$dir" ]] && [[ ! -d "$dir" || -n "$(ls -A "$dir")" ]]; then
+    if [[ "$(git -C "$dir" remote get-url origin 2>/dev/null || true)" != *nvim-arpa* ]]; then
+      printf "%s ~/.config/nvim holds another config, leaving it alone\n" "$(PLUS)"
+    fi
+    return 0
+  fi
   run git clone --quiet "$NVIM_CONFIG_URL" "$dir" || return 1
   ok "Cloned nvim-arpa into ~/.config/nvim"
 }
@@ -243,6 +270,8 @@ install_nvim_config() {
 source "$DOTFILES_DIR/$OS/steps.sh"
 
 # ──[ Main ]────────────────────────────────────────────────────────────────────
+check_destinations
+
 printf "%s Installing the %s tier on %s %s with %s\n" \
   "$(BANNER)" "$TIER" "$DISTRO" "$DISTRO_VERSION" "$LOGIN_SHELL"
 
@@ -251,15 +280,16 @@ printf "%s Installing the %s tier on %s %s with %s\n" \
 printf "%s Configs\n" "$(BANNER)"
 link_configs
 install_ssh_config
+install_gitconfig
 
 printf "%s Packages\n" "$(BANNER)"
 os_packages ||
   die "Packages failed, but the configs are in place. Fix the error above and run this again."
+prune_links
 if ((RANK[$TIER] >= RANK[workstation])); then
   install_tmux_theme || die "Could not set up the tmux theme"
   install_nvim_config || die "Could not clone nvim-arpa"
 fi
-prune_links
 if ((LINKS_CURRENT > 0)); then
   printf "%s %d links already in place\n" "$(COMPLETE)" "$LINKS_CURRENT"
 fi
