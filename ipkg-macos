@@ -43,6 +43,8 @@ usage() {
   printf "  -h, --help      Show this help message\n"
 }
 
+# DRY_RUN is read by run() in lib.sh, which shellcheck does not follow.
+# shellcheck disable=SC2034
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -n | --dry-run) DRY_RUN=true ;;
@@ -51,15 +53,6 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-
-# ──[ Dry-run Runner ]──────────────────────────────────────────────────────────
-run() {
-  if $DRY_RUN; then
-    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
-  else
-    "$@"
-  fi
-}
 
 # ──[ Dependency Check ]────────────────────────────────────────────────────────
 if ! command -v fzf >/dev/null 2>&1; then

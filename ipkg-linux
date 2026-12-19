@@ -48,15 +48,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-# ──[ Dry-run Runner ]──────────────────────────────────────────────────────────
-run() {
-  if $DRY_RUN; then
-    printf "%s [dry-run] %s\n" "$(PLUS)" "$*"
-  else
-    "$@"
-  fi
-}
-
 # ──[ Dependency Check ]────────────────────────────────────────────────────────
 if ! command -v fzf >/dev/null 2>&1; then
   printf "%s fzf is required but not installed\n" "$(FAILED)" >&2
