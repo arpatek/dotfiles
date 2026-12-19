@@ -6,16 +6,21 @@
 #              of this repo, not for a machine whose home holds real dotfiles.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 #
 # Checks, in order, as an unprivileged user with passwordless sudo:
-#   dry run       exits 0 and leaves $HOME exactly as it was
+#   dry run       exits 0 and changes nothing: $HOME, the clone, /etc/passwd,
+#                 /usr/local, the package list and the package repo configs
 #   install       exits 0
 #   links         every link into the repo resolves
-#   rerun         a dry run after the install proposes nothing
-#   shell         an interactive login shell starts with nothing on stderr
+#   rerun         a dry run after the install exits 0, proposes nothing, and
+#                 counts every link of the tier as in place
+#   shell         the login shell is the one asked for, and an interactive
+#                 login shell starts with nothing on stderr
 #   uninstall     exits 0, leaves no link into the repo, restores ~/.bashrc
+#                 and the login shell
+#   logs          no run printed its error trap
 #
 # CentOS Stream stands in for RHEL: its os-release is rewritten to rhel.
 
@@ -35,7 +40,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_DIR/lib.sh"
 
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "%s container.sh failed at line %s\n" "$(FAILED)" "$LINENO" >&2' ERR
+trap 'printf "%s container.sh failed at %s line %s\n" "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
 usage() {
@@ -93,11 +98,21 @@ tar -C /home/tester/git/dotfiles -xf /tmp/repo.tar
 chown -R tester: /home/tester/git
 
 as_tester() { su - tester -c "cd ~/git/dotfiles && $1"; }
-snapshot() { find /home/tester -path /home/tester/git -prune -o -printf '%p %y %l\n' | sort; }
+login_shell() { awk -F: '$1 == "tester" { print $7 }' /etc/passwd; }
+# Everything a dry run must leave alone. The clone gets sizes and times too: a
+# run that writes through a link changes a file in place.
+snapshot() {
+  find /home/tester -path /home/tester/git -prune -o -printf '%p %y %l\n'
+  find /home/tester/git -printf '%p %y %l %s %T@\n'
+  find /usr/local /etc/yum.repos.d /etc/dnf /etc/apt -printf '%p %y %l %s\n' 2>/dev/null
+  cat /etc/passwd
+  if command -v rpm >/dev/null; then rpm -qa; else dpkg-query -W; fi
+} 2>/dev/null
+snapshot_sorted() { snapshot | sort; }
 
-before="$(snapshot)"
+before="$(snapshot_sorted)"
 if as_tester "./install.sh $tier $flags --dry-run" >/tmp/dry.log 2>&1; then pass "dry run exits 0"; else fail "dry run exits 0"; cat /tmp/dry.log; fi
-if [[ "$(snapshot)" == "$before" ]]; then pass "dry run changes nothing"; else fail "dry run changes nothing"; diff <(printf "%s\n" "$before") <(snapshot); fi
+if [[ "$(snapshot_sorted)" == "$before" ]]; then pass "dry run changes nothing"; else fail "dry run changes nothing"; diff <(printf "%s\n" "$before") <(snapshot_sorted); fi
 
 if as_tester "./install.sh $tier $flags" >/tmp/install.log 2>&1; then
   pass "install exits 0"
@@ -110,12 +125,41 @@ grep -E '^\S+ (Not supported|Installing)' /tmp/install.log | grep -v '^\[' | sed
 dangling="$(find /home/tester -xtype l -print)"
 if [[ -z "$dangling" ]]; then pass "no dangling links"; else fail "no dangling links"; printf "%s\n" "$dangling"; fi
 
-as_tester "./install.sh $tier $flags --dry-run" >/tmp/rerun.log 2>&1
+if as_tester "./install.sh $tier $flags --dry-run" >/tmp/rerun.log 2>&1; then pass "rerun exits 0"; else fail "rerun exits 0"; cat /tmp/rerun.log; fi
 if ! grep -q '\[dry-run\]' /tmp/rerun.log; then pass "rerun proposes nothing"; else fail "rerun proposes nothing"; grep '\[dry-run\]' /tmp/rerun.log; fi
+
+# The rerun's count covers the table's rows, Debian's shims and the downloads.
+# Each row of the tier must be a link to its source in the clone.
+declare -A rank=([minimal]=1 [server]=2 [workstation]=3)
+shell=zsh
+if [[ "$flags" == *--bash* ]]; then shell=bash; fi
+rows=0 wrong=""
+while read -r row_tier row_shell src dst; do
+  ((rank[$row_tier] <= rank[$tier])) || continue
+  [[ "$row_shell" == any || "$row_shell" == "$shell" ]] || continue
+  rows=$((rows + 1))
+  if [[ "$(readlink "/home/tester/$dst")" != "/home/tester/git/dotfiles/$src" ]]; then
+    wrong+="~/$dst -> $(readlink "/home/tester/$dst" || printf "not a link")"$'\n'
+  fi
+done < <(grep -vE '^[[:space:]]*(#|$)' /home/tester/git/dotfiles/linux/links.conf)
+counted="$(sed -n 's/.* \([0-9][0-9]*\) links already in place.*/\1/p' /tmp/rerun.log)"
+if [[ -z "$wrong" ]] && ((rows > 0 && ${counted:-0} >= rows)); then
+  pass "rerun counts $counted links in place, all $rows rows linked"
+else
+  fail "rerun counts ${counted:-no} links in place, all $rows rows linked"; printf "%s" "$wrong"
+fi
+
+wanted_shell=/usr/bin/zsh
+if [[ "$shell" == bash ]]; then wanted_shell=/bin/bash; fi
+if [[ "$(readlink -f "$(login_shell)")" == "$(readlink -f "$wanted_shell")" ]]; then
+  pass "login shell is $wanted_shell"
+else
+  fail "login shell is $wanted_shell, not $(login_shell)"
+fi
 
 # script gives the shell a terminal: without one zsh cannot start its line
 # editor and bash has no job control, and both say so on stderr.
-login_shell="$(awk -F: '$1 == "tester" { print $7 }' /etc/passwd)"
+login_shell="$(login_shell)"
 # A shell that never ran leaves no shell.err, which must not read as clean.
 if su - tester -c "script -qec 'TERM=xterm-256color $login_shell -lic exit 2>/tmp/shell.err' /dev/null" \
   >/dev/null 2>/tmp/su.err && [[ -f /tmp/shell.err ]]; then
@@ -129,10 +173,14 @@ if [[ -z "$errors" ]]; then pass "login shell $login_shell starts clean"; else f
 
 if [[ "$keep" != true ]]; then
   if as_tester "./uninstall.sh -y" >/tmp/uninstall.log 2>&1; then pass "uninstall exits 0"; else fail "uninstall exits 0"; cat /tmp/uninstall.log; fi
-  left="$(find /home/tester -path /home/tester/git -prune -o -type l -lname '/home/tester/git/dotfiles/*' -print)"
+  left="$(find /home/tester -path /home/tester/git -prune -o -type l \( -lname '/home/tester/git/dotfiles/*' -o -lname '/usr/bin/batcat' -o -lname '/usr/bin/fdfind' \) -print)"
   if [[ -z "$left" ]]; then pass "no links left"; else fail "no links left"; printf "%s\n" "$left"; fi
   if [[ -f /home/tester/.bashrc && ! -L /home/tester/.bashrc ]]; then pass ".bashrc restored"; else fail ".bashrc restored"; fi
+  # useradd above made it /bin/bash.
+  if [[ "$(login_shell)" == /bin/bash ]]; then pass "login shell restored"; else fail "login shell restored, still $(login_shell)"; fi
 fi
+
+if ! grep -H 'failed at ' /tmp/*.log; then pass "no error trap in any log"; else fail "no error trap in any log"; fi
 
 printf "%d failed\n" "$failures"
 ((failures == 0))
