@@ -5,14 +5,15 @@
 #              the package manager. Lists them by default, removes with --apply.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.0
+# Version: 1.1
 # =============================================================================
 #
 # Run it once on a host that had version 5. Nothing updates these copies, and the
 # ones in /usr/local/bin hide the packaged versions that install.sh now uses.
 #
-# Kept: every package, shell history, and the zsh plugin clones, which .zshrc
-# still loads where they exist.
+# Kept: every package, shell history, the zsh plugin clones, which .zshrc
+# still loads where they exist, and what version 7 put in the same places: the
+# pinned tmux theme and a clone of nvim-arpa.
 
 if ((BASH_VERSINFO[0] < 4)); then
   printf "cleanup-v5.sh requires bash 4 or higher (detected: %s)\n" "$BASH_VERSION" >&2
@@ -23,7 +24,6 @@ set -Eeo pipefail
 
 # ──[ Paths ]───────────────────────────────────────────────────────────────────
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BACKUP_DIR="$HOME/.local/share/dotfiles_backup/$(date +%Y%m%d_%H%M%S)"
 
 SYSTEM_PATHS=(
   /usr/local/go
@@ -36,8 +36,8 @@ USER_PATHS=(
   "$HOME/.local/share/nvim"
   "$HOME/.local/state/nvim"
   "$HOME/.cache/nvim"
-  "$HOME/.config/tmux/plugins"
 )
+TMUX_PLUGINS="$HOME/.config/tmux/plugins"
 # Moved to the backup directory instead, since it may hold your own edits.
 NVIM_CONFIG="$HOME/.config/nvim"
 
@@ -45,8 +45,10 @@ NVIM_CONFIG="$HOME/.config/nvim"
 # shellcheck source=/dev/null
 source "$DOTFILES_DIR/lib.sh"
 
+BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d_%H%M%S)_$$"
+
 # ──[ Error Trap ]──────────────────────────────────────────────────────────────
-trap 'printf "\n%s Cleanup failed at line %s\n" "$(FAILED)" "$LINENO" >&2' ERR
+trap 'printf "\n%s Cleanup failed at %s line %s\n" "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
 APPLY=false
@@ -72,7 +74,7 @@ if [[ "$(uname -s)" != "Linux" ]] || ((EUID == 0)); then
   exit 1
 fi
 
-# ──[ Main ]────────────────────────────────────────────────────────────────────
+# ──[ Helpers ]─────────────────────────────────────────────────────────────────
 present() {
   local path
   for path in "$@"; do
@@ -80,9 +82,31 @@ present() {
   done
 }
 
+# Version 7 clones its tmux theme into version 5's plugin folder, at a pinned
+# commit. With that clone there, only the rest of the folder is version 5's.
+tmux_plugin_leftovers() {
+  local entry
+  if [[ "$(git -C "$TMUX_PLUGINS/tokyo-night-tmux" rev-parse HEAD 2>/dev/null || true)" != "$TMUX_THEME_COMMIT" ]]; then
+    present "$TMUX_PLUGINS"
+    return 0
+  fi
+  for entry in "$TMUX_PLUGINS"/* "$TMUX_PLUGINS"/.[!.]*; do
+    if [[ "$entry" != "$TMUX_PLUGINS/tokyo-night-tmux" ]]; then present "$entry"; fi
+  done
+}
+
+# A clone of nvim-arpa is what version 7 installs there as well.
+nvim_config_leftover() {
+  if [[ "$(git -C "$NVIM_CONFIG" remote get-url origin 2>/dev/null || true)" == *nvim-arpa* ]]; then
+    return 0
+  fi
+  present "$NVIM_CONFIG"
+}
+
+# ──[ Main ]────────────────────────────────────────────────────────────────────
 mapfile -t system_found < <(present "${SYSTEM_PATHS[@]}")
-mapfile -t user_found < <(present "${USER_PATHS[@]}")
-mapfile -t config_found < <(present "$NVIM_CONFIG")
+mapfile -t user_found < <(present "${USER_PATHS[@]}"; tmux_plugin_leftovers)
+mapfile -t config_found < <(nvim_config_leftover)
 all_found=("${system_found[@]}" "${user_found[@]}" "${config_found[@]}")
 
 if ((${#all_found[@]} == 0)); then
@@ -111,7 +135,10 @@ if ((${#config_found[@]} > 0)); then
   printf "%s Moved %s to %s\n" "$(COMPLETE)" "$NVIM_CONFIG" "$BACKUP_DIR/.config/nvim"
 fi
 if ((${#user_found[@]} > 0)); then rm -rf "${user_found[@]}"; fi
-if ((${#system_found[@]} > 0)); then $SUDO rm -rf "${system_found[@]}"; fi
+if ((${#system_found[@]} > 0)); then
+  check_sudo || exit 1
+  $SUDO rm -rf "${system_found[@]}"
+fi
 printf "%s Removed\n" "$(COMPLETE)"
 
 # dnf recorded ripgrep as neovim's dependency, so removing neovim takes it too
