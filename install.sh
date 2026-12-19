@@ -272,7 +272,72 @@ install_nvim_config() {
 # shellcheck source=/dev/null
 source "$DOTFILES_DIR/$OS/steps.sh"
 
+# ──[ Splash ]──────────────────────────────────────────────────────────────────
+# The wordmark and gradient from arpatek.dev's curl page, so the installer reads
+# as the same author's work. Only on a terminal wide enough for the art: logs,
+# pipes and narrow panes go straight to the work. NO_COLOR keeps the art plain.
+SPLASH_ART=(
+  '         :::     :::::::::  :::::::::     ::: ::::::::::: :::::::::: :::    :::'
+  '       :+: :+:   :+:    :+: :+:    :+:  :+: :+:   :+:     :+:        :+:   :+:'
+  '     +:+   +:+  +:+    +:+ +:+    +:+ +:+   +:+  +:+     +:+        +:+  +:+'
+  '   +#++:++#++: +#++:++#:  +#++:++#+ +#++:++#++: +#+     +#++:++#   +#++:++'
+  '  +#+     +#+ +#+    +#+ +#+       +#+     +#+ +#+     +#+        +#+  +#+'
+  ' #+#     #+# #+#    #+# #+#       #+#     #+# #+#     #+#        #+#   #+#'
+  '###     ### ###    ### ###       ###     ### ###     ########## ###    ###'
+)
+# Muted red, dusty pink, gold, teal, sage, mint, near-white: the site's 256-color
+# steps, so a terminal without truecolor shows the same palette.
+SPLASH_GRADIENT=(138 181 180 109 115 151 188)
+# %s is the host's short name.
+SPLASH_QUIPS=(
+  "No future. Only uptime."
+  "Do one thing, do it right. Then link it."
+  "Same shell on every machine. That's the whole trick."
+  "Works on my machine. Now it works on this one."
+  "Backups first. Heroics never."
+  "If it's repeatable, automate it."
+  "Chrome for your shell. No ripperdoc required."
+  "Jacking into %s."
+)
+
+splash() {
+  local cols host quip mode="" i
+  [[ -t 1 ]] || return 0
+  # An exported COLUMNS wins; otherwise ask the terminal itself.
+  cols="${COLUMNS:-}"
+  if [[ -z "$cols" ]]; then
+    read -r _ cols < <(stty size </dev/tty 2>/dev/null) || true
+  fi
+  if ((${cols:-0} < 80)); then return 0; fi
+
+  host="$(uname -n)"
+  host="${host%%.*}"
+  if $DRY_RUN; then mode=" (dry run)"; fi
+  if ((10#$(date +%H) < 5)); then
+    quip="Past midnight. Prod is asleep, so keep it quiet."
+  else
+    # shellcheck disable=SC2059  # the quips are the format strings
+    printf -v quip "${SPLASH_QUIPS[RANDOM % ${#SPLASH_QUIPS[@]}]}" "$host"
+  fi
+
+  printf "\n"
+  for i in "${!SPLASH_ART[@]}"; do
+    if [[ -n "${NO_COLOR:-}" ]]; then
+      printf "%s\n" "${SPLASH_ART[i]}"
+    else
+      printf "\033[38;5;%sm%s%s\n" "${SPLASH_GRADIENT[i]}" "${SPLASH_ART[i]}" "${C[reset]}"
+    fi
+  done
+  if [[ -n "${NO_COLOR:-}" ]]; then
+    printf "\n  dotfiles for %s%s\n  \"%s\"\n\n" "$host" "$mode" "$quip"
+  else
+    printf "\n  \033[1mdotfiles for %s%s%s\n  \033[2m\"%s\"%s\n\n" \
+      "$host" "$mode" "${C[reset]}" "$quip" "${C[reset]}"
+  fi
+}
+
 # ──[ Main ]────────────────────────────────────────────────────────────────────
+splash
 check_destinations
 
 printf "%s Installing the %s tier on %s %s with %s\n" \
