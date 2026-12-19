@@ -6,7 +6,7 @@
 #              prompting and sudo session caching.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 2.0
+# Version: 2.1
 # =============================================================================
 
 # ──[ ANSI Color Codes ]────────────────────────────────────────────────────────
@@ -31,7 +31,8 @@ FAILED()   { printf "%s[%s!%s]%s" "${C[yellow]}" "${C[red]}"    "${C[yellow]}" "
 LAMBDA()   { printf "%s[%sλ%s]%s" "${C[yellow]}" $'\033[38;2;121;190;154m' "${C[yellow]}" "${C[reset]}"; }
 
 # ──[ Privilege Escalation ]────────────────────────────────────────────────────
-# Resolved once at source time. Root needs nothing, doas is the Alpine and BSD
+# Resolved at source time but only checked on first use, so --help and dry runs
+# work on a host without either. Root needs nothing, doas is the Alpine and BSD
 # convention, sudo is everywhere else. Callers write "$SUDO cmd" — unquoted and
 # empty under root, the variable drops out of the command line entirely.
 SUDO=""
@@ -40,11 +41,15 @@ if ((EUID != 0)); then
     SUDO="sudo"
   elif command -v doas >/dev/null 2>&1; then
     SUDO="doas"
-  else
-    printf "%s No privilege escalation found — install sudo or doas\n" "$(FAILED)" >&2
-    exit 1
   fi
 fi
+
+# Explains and returns 1 when there is no way to run a command as root.
+check_sudo() {
+  if ((EUID == 0)) || [[ -n "$SUDO" ]]; then return 0; fi
+  printf "%s No privilege escalation found — install sudo or doas\n" "$(FAILED)" >&2
+  return 1
+}
 
 # ──[ OS Detection ]────────────────────────────────────────────────────────────
 # Sets OS (linux or macos), DISTRO and DISTRO_VERSION, or explains why not and
@@ -56,7 +61,7 @@ fi
 # VERSION out of the caller.
 # shellcheck disable=SC2034  # OS is read by the scripts that source this
 detect_os() {
-  local prerelease
+  local prerelease variant
   if [[ "$(uname -s)" == "Darwin" ]]; then
     OS="macos"
     DISTRO="macos"
@@ -70,13 +75,13 @@ detect_os() {
     return 1
   fi
   # shellcheck source=/dev/null
-  read -r DISTRO DISTRO_VERSION prerelease < <(
+  read -r DISTRO DISTRO_VERSION prerelease variant < <(
     . /etc/os-release
     case "${REDHAT_SUPPORT_PRODUCT_VERSION:-} ${VERSION:-}" in
       *rawhide* | *Prerelease*) prerelease=yes ;;
       *) prerelease=no ;;
     esac
-    printf "%s %s %s\n" "${ID:--}" "${VERSION_ID:--}" "$prerelease"
+    printf "%s %s %s %s\n" "${ID:--}" "${VERSION_ID:--}" "$prerelease" "${VARIANT_ID:--}"
   )
   DISTRO_VERSION="${DISTRO_VERSION%%.*}"
   case "$DISTRO" in
@@ -84,9 +89,17 @@ detect_os() {
     debian) [[ "$DISTRO_VERSION" == 13 ]] && return 0 ;;
     # A new Fedora every six months keeps the same package names, so releases
     # after 44 are accepted without a change here. Rawhide and betas are not.
-    fedora)
+    # The Asahi Remix is Fedora's packages on Apple Silicon.
+    fedora | fedora-asahi-remix)
+      DISTRO="fedora"
       if [[ "$prerelease" == yes ]]; then
         printf "%s Fedora %s is a prerelease or Rawhide, which is not supported\n" \
+          "$(FAILED)" "$DISTRO_VERSION" >&2
+        return 1
+      fi
+      # Image-based Fedora installs packages with rpm-ostree, not dnf.
+      if [[ -e /run/ostree-booted || "$variant" =~ ^(silverblue|kinoite|sericea|onyx|coreos|iot|.*-atomic)$ ]]; then
+        printf "%s This Fedora %s is image-based, like Silverblue. Packages go through rpm-ostree there, not dnf, so it is not supported.\n" \
           "$(FAILED)" "$DISTRO_VERSION" >&2
         return 1
       fi
@@ -138,6 +151,7 @@ confirm() {
 
 # ──[ Sudo Session Caching ]────────────────────────────────────────────────────
 cache_sudo() {
+  check_sudo || exit 1
   # Nothing to cache as root, and doas has no credential-refresh equivalent.
   [[ "$SUDO" != "sudo" ]] && return 0
   sudo -v || exit 1
