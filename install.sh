@@ -112,6 +112,9 @@ wants() {
   ((RANK[$tier] <= RANK[$TIER])) && [[ "$shell" == "any" || "$shell" == "$LOGIN_SHELL" ]]
 }
 
+# Steps that failed without stopping the run. Main names them at the end.
+FAILED_STEPS=()
+
 # ──[ Links ]───────────────────────────────────────────────────────────────────
 declare -A WANTED=()
 LINKS_CURRENT=0
@@ -299,6 +302,11 @@ os_system
 
 if [[ -d "$BACKUP_DIR" ]]; then
   printf "%s Replaced files are in %s\n" "$(PLUS)" "$BACKUP_DIR"
+fi
+if ((${#FAILED_STEPS[@]} > 0)); then
+  printf "%s Finished, but these failed: %s. Fix them and run this again.\n" \
+    "$(FAILED)" "${FAILED_STEPS[*]}" >&2
+  exit 1
 fi
 if $DRY_RUN; then
   printf "%s Dry run finished. Nothing was changed.\n" "$(COMPLETE)"

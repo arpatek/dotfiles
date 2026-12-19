@@ -10,7 +10,7 @@
 # Version: 1.1
 # =============================================================================
 
-# DOTFILES_DIR and DRY_RUN come from install.sh.
+# DOTFILES_DIR, DRY_RUN and FAILED_STEPS come from install.sh.
 # shellcheck disable=SC2153,SC2154
 
 # ──[ Homebrew ]────────────────────────────────────────────────────────────────
@@ -31,32 +31,51 @@ load_brew() {
   return 1
 }
 
+# What the Brewfile still lacks, one per line: "Formula yq", "Cask zed". Read
+# by install_vscodium_extensions, so a dry run knows VSCodium is coming.
+BREW_MISSING=()
+
+# One line per package in the check's report: "→ Formula yq needs to be
+# installed."
+brewfile_missing() {
+  sed -n 's/.*→ \(.*\) needs to be .*/\1/p' <<<"$1" || true
+}
+
 # --no-upgrade on both: upgrades are mpu's job, and without it every outdated
 # package fails the check and shows up as missing.
+#
+# One entry that cannot install, such as an App Store app before signing in,
+# must not stop everything after it. The run goes on, and install.sh reports
+# the failure at the end.
 #
 # Failures are returned explicitly: this is called with ||, which turns off
 # set -e for everything inside.
 install_brewfile() {
   local brewfile="$DOTFILES_DIR/Brewfile" report list
-  local -a missing=()
   if report="$(brew bundle check --verbose --no-upgrade --file="$brewfile" 2>&1)"; then
     printf "%s All Brewfile packages already installed\n" "$(COMPLETE)"
     return 0
   fi
 
-  # One line per package: "→ Formula yq needs to be installed."
-  mapfile -t missing < <(sed -n 's/.*→ \(.*\) needs to be .*/\1/p' <<<"$report")
-  if ((${#missing[@]} == 0)); then
+  mapfile -t BREW_MISSING < <(brewfile_missing "$report")
+  if ((${#BREW_MISSING[@]} == 0)); then
     printf "%s\n" "$report" >&2
     return 1
   fi
-  printf -v list "%s, " "${missing[@]}"
+  printf -v list "%s, " "${BREW_MISSING[@]}"
   printf "%s Installing: %s\n" "$(PLUS)" "${list%, }"
 
   # Some casks run installers that ask for sudo partway through. Formulae never
   # do, so a run that only adds formulae asks for no password.
-  if [[ "${missing[*]}" == *Cask* ]]; then need_sudo; fi
-  run brew bundle install --no-upgrade --file="$brewfile" || return 1
+  if [[ "${BREW_MISSING[*]}" == *Cask* ]]; then need_sudo; fi
+  if ! run brew bundle install --no-upgrade --file="$brewfile"; then
+    report="$(brew bundle check --verbose --no-upgrade --file="$brewfile" 2>&1 || true)"
+    mapfile -t BREW_MISSING < <(brewfile_missing "$report")
+    printf -v list "%s, " "${BREW_MISSING[@]}"
+    printf "%s brew bundle failed. Still missing: %s\n" "$(FAILED)" "${list%, }" >&2
+    FAILED_STEPS+=("Brewfile")
+    return 0
+  fi
   ok "Brewfile installed"
 }
 
@@ -145,15 +164,23 @@ apply_desktop_defaults() {
 # What is installed comes from VSCodium's own index, not codium
 # --list-extensions, which writes logs and a device ID under ~/Library on every
 # call, dry runs included.
+#
+# A dry run on a Mac whose VSCodium this run's Brewfile installs proposes the
+# extensions too, as the real run will install them.
 install_vscodium_extensions() {
   local list="$DOTFILES_DIR/.config/vscodium/extensions.txt" ext
   local index="$HOME/.vscode-oss/extensions/extensions.json"
   local -A installed=()
-  if ! command -v codium >/dev/null 2>&1 || [[ ! -f "$list" ]]; then return 0; fi
+  if [[ ! -f "$list" ]]; then return 0; fi
+  if ! command -v codium >/dev/null 2>&1; then
+    if ! $DRY_RUN || [[ " ${BREW_MISSING[*]} " != *" Cask vscodium "* ]]; then return 0; fi
+  fi
 
-  while IFS= read -r ext; do
-    installed["${ext,,}"]=1
-  done < <(grep -o '"identifier":{"id":"[^"]*"' "$index" 2>/dev/null | cut -d'"' -f6)
+  if [[ -f "$index" ]]; then
+    while IFS= read -r ext; do
+      installed["${ext,,}"]=1
+    done < <({ grep -o '"identifier":{"id":"[^"]*"' "$index" || true; } | cut -d'"' -f6)
+  fi
 
   while read -r ext; do
     if [[ -z "$ext" || "$ext" == \#* ]]; then continue; fi
