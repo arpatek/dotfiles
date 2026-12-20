@@ -230,7 +230,8 @@ both   .config/shell/env        editor, umask, pager, man
 
 | Alias | Command |
 |---|---|
-| `ls` / `l` / `ll` / `lll` | eza, or plain `ls` where it is missing |
+| `l` / `ll` / `lll` | eza, or `ls` where it is missing. `lll` lists largest first. `ls` itself is the system `ls` |
+| `bcat` | bat, or `cat` where it is missing. `cat` itself is the system `cat` |
 | `gs` / `ga` / `gc` / `gp` / `gl` / `gd` / `gco` | Git shortcuts |
 | `ports` | `ss -tulpn` on Linux, `lsof` on macOS |
 | `reload` | Restart the current shell |
@@ -296,7 +297,8 @@ the config already does, offering `~/.ssh/{hostname}.key` to every host, and the
 **New files are private.** `umask 027` means other users cannot read what you create. `sudo`
 keeps it, so `sudo tee /etc/example.conf` can write a file its service cannot read. Set the mode
 with `sudo install -m 644`, or work in `sudo -i`, which uses the normal 022 once `root-setup.sh`
-has run.
+has run. Only interactive shells set it: `scp`, `sftp`, `rsync` and `ssh host cmd` keep the
+system's umask, normally 022, so files deployed that way stay readable to services.
 
 **A broken repo is not "unsupported".** Support is written down in `linux/packages.conf`. If
 `dnf` or `apt` fails, the installer stops and says so. The configs are already linked by then,
@@ -309,5 +311,5 @@ once with `sudo scutil --set HostName "$(scutil --get LocalHostName)"`.
 **macOS PATH order.** `/etc/zprofile` runs `path_helper`, which reorders PATH at login. PATH is
 built in `.zprofile` because that runs afterwards. Moving it to `.zshenv` would put `/usr/bin`
 first. `path_helper` also adds Homebrew from `/etc/paths.d/homebrew`, behind `/usr/local/bin`,
-and `brew shellenv` then leaves PATH alone, so both shells move Homebrew's bin to the front
-themselves.
+and `brew shellenv` runs only once per session, so a nested login shell skips it. Both shells
+move Homebrew's bin to the front themselves.
