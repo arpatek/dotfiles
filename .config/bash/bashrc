@@ -124,22 +124,52 @@ unset _os
 #   #81A1C1 link      — any other user
 #   #DBBC7F host      — hostname, except for root
 #   #85C0B1 path      — directory
-#   #79be9a success   — ❯
+#   #79be9a success   — ❯, and #E67E80 again after a failed command
+#   #A89BD4 branch    — git branch
 # \[ \] wrap every escape so readline does not count them toward the line
 # width; without that, long paths wrap in the wrong column.
 # structure is reopened after the \n: readline splits the prompt at the last
 # newline and re-emits only that line on a refresh, so a span opened on line one
 # is gone after Ctrl-L.
+#
+# The parts that never change are built once here. _plain_prompt finishes PS1
+# before each prompt, from PROMPT_COMMAND, so the mark and the branch follow
+# the last command and the current directory, as in the zsh fallback.
 _set_plain_prompt() {
-    local struct='\[\e[0;38;2;76;86;106m\]' path='\[\e[1;38;2;133;192;177m\]' reset='\[\e[0m\]'
-    local alert='\[\e[1;38;2;230;127;128m\]'
+    local struct='\[\e[0;38;2;76;86;106m\]' path='\[\e[1;38;2;133;192;177m\]'
+    local alert='\[\e[1;38;2;230;126;128m\]' branch='\[\e[1;38;2;168;155;212m\]'
     local user='\[\e[1;38;2;129;161;193m\]' host='\[\e[1;38;2;219;188;127m\]'
-    local mark='\[\e[0;38;2;121;190;154m\]❯'
+    _prompt_ok='\[\e[0;38;2;121;190;154m\]❯' _prompt_fail='\[\e[0;38;2;230;126;128m\]❯'
     [[ "$(id -un)" == "sysadmin" ]] && user="$alert"
     if ((EUID == 0)); then
-        user="$alert" host="$alert" mark="${alert}#"
+        user="$alert" host="$alert" _prompt_ok="${alert}#" _prompt_fail="${alert}#"
     fi
-    PS1="${struct}┌─[${user}\u${struct}@${host}\h${struct}][${path}\w${struct}]\n${struct}└─▪${mark}${reset} "
+    _prompt_head="${struct}┌─[${user}\u${struct}@${host}\h${struct}][${path}\w${struct}]${branch}"
+    _prompt_tail="\n${struct}└─▪"
+    [[ "$PROMPT_COMMAND" == *_plain_prompt* ]] ||
+        PROMPT_COMMAND="_plain_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+}
+
+# $? is saved first: anything run before it would replace the status shown.
+# The branch goes into PS1 as a variable reference, not as text: a branch name
+# may contain $( ), and promptvars would run it. root skips git, as it skips
+# the other tooling above.
+_plain_prompt() {
+    local rc=$? mark="$_prompt_ok"
+    ((rc == 0)) || mark="$_prompt_fail"
+    _prompt_git=""
+    ((EUID == 0)) || _prompt_git="$(_prompt_branch)"
+    PS1="$_prompt_head"'${_prompt_git:+ $_prompt_git}'"$_prompt_tail$mark"'\[\e[0m\] '
+    return "$rc"
+}
+
+# The branch, or for a detached HEAD the name vcs_info shows (main~1). Outside
+# a repository this is one git call: symbolic-ref exits 1 only when detached.
+_prompt_branch() {
+    git symbolic-ref --short -q HEAD 2>/dev/null
+    (($? == 1)) || return 0
+    git name-rev --name-only --no-undefined HEAD 2>/dev/null ||
+        git rev-parse --short HEAD 2>/dev/null
 }
 
 if ((EUID == 0)); then
