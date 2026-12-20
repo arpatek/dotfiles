@@ -21,7 +21,7 @@ cd ~/git/dotfiles
 Run it as your own user. It asks for `sudo` only when there is something to install. A second
 run changes nothing.
 
-On a terminal at least 80 columns wide it opens with the arpatek wordmark and a quip. Logs,
+On a terminal at least 80 columns wide it opens with the arpatek wordmark and its tagline. Logs,
 pipes and narrow panes get the plain output.
 
 Anything in the way of a link, a file or a link that points somewhere else, is moved to

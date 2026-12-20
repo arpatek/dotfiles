@@ -288,20 +288,11 @@ SPLASH_ART=(
 # Muted red, dusty pink, gold, teal, sage, mint, near-white: the site's 256-color
 # steps, so a terminal without truecolor shows the same palette.
 SPLASH_GRADIENT=(138 181 180 109 115 151 188)
-# %s is the host's short name.
-SPLASH_QUIPS=(
-  "No future. Only uptime."
-  "Do one thing, do it right. Then link it."
-  "Same shell on every machine. That's the whole trick."
-  "Works on my machine. Now it works on this one."
-  "Backups first. Heroics never."
-  "If it's repeatable, automate it."
-  "Chrome for your shell. No ripperdoc required."
-  "Jacking into %s."
-)
+# The tagline under the wordmark on arpatek.dev.
+SPLASH_TAGLINE="No future. Only uptime."
 
 splash() {
-  local cols host quip mode="" i
+  local cols host mode="" i
   [[ -t 1 ]] || return 0
   # An exported COLUMNS wins; otherwise ask the terminal itself.
   cols="${COLUMNS:-}"
@@ -313,12 +304,6 @@ splash() {
   host="$(uname -n)"
   host="${host%%.*}"
   if $DRY_RUN; then mode=" (dry run)"; fi
-  if ((10#$(date +%H) < 5)); then
-    quip="Past midnight. Prod is asleep, so keep it quiet."
-  else
-    # shellcheck disable=SC2059  # the quips are the format strings
-    printf -v quip "${SPLASH_QUIPS[RANDOM % ${#SPLASH_QUIPS[@]}]}" "$host"
-  fi
 
   printf "\n"
   for i in "${!SPLASH_ART[@]}"; do
@@ -329,10 +314,10 @@ splash() {
     fi
   done
   if [[ -n "${NO_COLOR:-}" ]]; then
-    printf "\n  dotfiles for %s%s\n  \"%s\"\n\n" "$host" "$mode" "$quip"
+    printf "\n  dotfiles for %s%s\n  \"%s\"\n\n" "$host" "$mode" "$SPLASH_TAGLINE"
   else
     printf "\n  \033[1mdotfiles for %s%s%s\n  \033[2m\"%s\"%s\n\n" \
-      "$host" "$mode" "${C[reset]}" "$quip" "${C[reset]}"
+      "$host" "$mode" "${C[reset]}" "$SPLASH_TAGLINE" "${C[reset]}"
   fi
 }
 
