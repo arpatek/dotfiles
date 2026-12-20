@@ -6,14 +6,19 @@
 # └──────────────────────────────────────────────────────────────┘
 
 # ──[ Listing (eza) ]───────────────────────────────────────────────────────────
-# Guarded: these shadow ls, and a server without eza would otherwise have no
-# working ls at all. Same reasoning for bat and cat below.
+# ls stays the system ls, so flags such as -lt and -ltr keep their meaning; eza
+# rejects both. eza gets its own names, with plain ls behind them where eza is
+# missing. Both ls implementations here, GNU and macOS, take --color=auto.
+alias ls='ls --color=auto'
 if command -v eza >/dev/null 2>&1; then
-    alias ls='eza -A --icons --git'               # hidden files, icons, git status
     alias l='eza -F --icons'                      # column view with type symbols
-    alias ll='eza -lagh --icons --git'            # long, human-readable, git status
-    alias lll='eza -lagShi --icons --git'         # long, sorted by size
+    alias ll='eza -lagh --icons --git'            # long, dotfiles, header, git
+    alias lll='eza -lagh -rs size --icons --git'  # ll, largest first
     alias tree='eza -T --icons --git'             # recursive tree
+else
+    alias l='ls -F --color=auto'
+    alias ll='ls -lAh --color=auto'
+    alias lll='ls -lAhS --color=auto'
 fi
 
 # ──[ Navigation ]──────────────────────────────────────────────────────────────
@@ -31,9 +36,13 @@ alias gd='git diff'
 alias gco='git checkout'
 
 # ──[ Core Overrides ]──────────────────────────────────────────────────────────
+# cat stays the system cat: bat rejects flags such as cat -v. bcat is full bat,
+# with line numbers, highlighting and a pager, and plain cat where bat is
+# missing, so the name works on every host.
 if command -v bat >/dev/null 2>&1; then
-    alias cat='bat --plain --pager=never'  # drop-in cat — no decorations, no pager
-    alias bcat='bat'                       # full bat — numbers, highlighting, pager
+    alias bcat='bat'
+else
+    alias bcat='cat'
 fi
 alias mkdir='mkdir -pv'                    # always create parents, print each made
 
