@@ -1,7 +1,7 @@
 # ┌──────────────────────────────────────────────────────────────┐
 # │ arpatek - Shared Shell Environment                           │
-# │ Sourced by both shells before their aliases. Anything here   │
-# │ must be POSIX — no zsh or bash syntax.                       │
+# │ Sourced by both interactive shells. Anything here must be    │
+# │ POSIX — no zsh or bash syntax.                               │
 # └──────────────────────────────────────────────────────────────┘
 
 # ──[ umask ]───────────────────────────────────────────────────────────────────
@@ -15,6 +15,10 @@
 #
 # Root is set back to 022, because services read config that root writes to /etc.
 # It has to be explicit: sudo -i hands the caller's 027 on to root's shell.
+#
+# Interactive shells only, which is all that sources this file. A
+# non-interactive 027 would reach scp, sftp, rsync and `ssh host cmd`, and the
+# files they deploy would be unreadable to the services meant to read them.
 if [ "$(id -u)" -eq 0 ]; then
     umask 022
 else

@@ -18,3 +18,11 @@ export KUBECONFIG="$HOME/.config/kube/config"
 export KUBECACHEDIR="$HOME/.cache/kube"
 export NPM_CONFIG_USERCONFIG="$HOME/.config/npm/npmrc"
 export NPM_CONFIG_CACHE="$HOME/.cache/npm"
+
+# ──[ Remote Commands ]─────────────────────────────────────────────────────────
+# The one PATH entry set here. `ssh host cmd` runs a zsh that reads only this
+# file, and ~/.local/bin holds Debian's bat and fd links and the pinned
+# downloads. Login shells prepend it again in .zprofile, after path_helper, so
+# their order is unchanged.
+[[ -d "$HOME/.local/bin" && ":$PATH:" != *":$HOME/.local/bin:"* ]] &&
+  export PATH="$HOME/.local/bin:$PATH"

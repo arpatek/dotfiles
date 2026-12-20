@@ -11,6 +11,16 @@
 # reimplementation sourced into every interactive shell. A server is where the
 # shell should be boring.
 
+# ──[ Remote Commands ]─────────────────────────────────────────────────────────
+# The one thing done for every bash. `ssh host cmd` runs a non-interactive bash
+# that reads this file and stops at the guard below, and ~/.local/bin holds
+# Debian's bat and fd links and the pinned downloads. Interactive shells have
+# it from bash_profile already, so their order is unchanged.
+case ":$PATH:" in
+*":$HOME/.local/bin:"*) ;;
+*) [[ -d "$HOME/.local/bin" ]] && PATH="$HOME/.local/bin:$PATH" ;;
+esac
+
 # Interactive only. A non-interactive bash (scp, rsync, a remote command) that
 # produces output here breaks the protocol it is speaking.
 case $- in
