@@ -15,7 +15,18 @@ export HOMEBREW_NO_ENV_HINTS=1
 # ──[ Core Overrides ]──────────────────────────────────────────────────────────
 alias grep='ggrep --color=auto'   # GNU grep — supports -P Perl regex unlike BSD grep
 alias diff='diff --color'
-alias shutdown='sudo shutdown -h now'
+
+# A function, not an alias: BSD shutdown stops reading options at its first
+# operand, so `shutdown -r now` through an alias for `shutdown -h now` became
+# `shutdown -h now -r now` and powered off instead of rebooting. Bare shutdown
+# still powers off now; anything else goes to shutdown as typed.
+shutdown() {
+    if [ "$#" -eq 0 ]; then
+        sudo shutdown -h now
+    else
+        sudo shutdown "$@"
+    fi
+}
 
 # ──[ macOS ]───────────────────────────────────────────────────────────────────
 alias ipinfo='ipconfig getifaddr en0'
