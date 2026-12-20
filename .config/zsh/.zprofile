@@ -11,15 +11,23 @@ typeset -U path fpath
 # ──[ Homebrew (macOS) ]────────────────────────────────────────────────────────
 # Must run before the PATH block. Apple Silicon uses /opt/homebrew; Intel /usr/local.
 if [[ "$OSTYPE" == darwin* ]]; then
-  if [[ -x /opt/homebrew/bin/brew ]]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-  elif [[ -x /usr/local/bin/brew ]]; then
-    eval "$(/usr/local/bin/brew shellenv)"
+  # Once per session: a nested shell inherits everything shellenv exports, and
+  # running it again would add Homebrew's info dir to INFOPATH once per level.
+  if [[ -z "$HOMEBREW_PREFIX" ]]; then
+    if [[ -x /opt/homebrew/bin/brew ]]; then
+      eval "$(/opt/homebrew/bin/brew shellenv)"
+    elif [[ -x /usr/local/bin/brew ]]; then
+      eval "$(/usr/local/bin/brew shellenv)"
+    fi
   fi
-  # brew shellenv leaves PATH alone when Homebrew is already on it, and
-  # /etc/paths.d/homebrew puts it there, behind /usr/local/bin. With typeset -U
-  # this moves it to the front.
-  [[ -n "$HOMEBREW_PREFIX" ]] && path=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin" $path)
+  # A nested login shell skips shellenv, and path_helper in /etc/zprofile has
+  # put Homebrew back behind /usr/local/bin, from /etc/paths.d/homebrew. With
+  # typeset -U this moves it to the front. site-functions is added again for a
+  # zsh started from bash, whose shellenv sets no fpath.
+  if [[ -n "$HOMEBREW_PREFIX" ]]; then
+    path=("$HOMEBREW_PREFIX/bin" "$HOMEBREW_PREFIX/sbin" $path)
+    fpath=("$HOMEBREW_PREFIX/share/zsh/site-functions" $fpath)
+  fi
 fi
 
 # ──[ PATH ]────────────────────────────────────────────────────────────────────
