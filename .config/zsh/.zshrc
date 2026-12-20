@@ -189,7 +189,6 @@ setopt HIST_VERIFY            # expand !! in place before executing
 
 # ──[ Shell Behavior ]──────────────────────────────────────────────────────────
 setopt AUTO_CD    # type a directory name alone to cd into it
-setopt GLOB_DOTS  # include dotfiles in glob patterns without needing .*
 setopt NO_BEEP    # disable terminal bell on errors or no match
 
 # ──[ Platform Module ]─────────────────────────────────────────────────────────
