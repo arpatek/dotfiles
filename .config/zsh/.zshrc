@@ -166,7 +166,10 @@ unfunction _find_plugin
 # ──[ User Aliases ]────────────────────────────────────────────────────────────
 # Shared with bash; see .config/shell/aliases. Sourced first so a zsh-specific
 # alias of the same name wins.
-[[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/shell/aliases" ]] && source "${XDG_CONFIG_HOME:-$HOME/.config}/shell/aliases"
+#
+# $HOME/.config, not $XDG_CONFIG_HOME, for the repo's own files here and below:
+# the installer always links them there, and ZDOTDIR already points there.
+[[ -f "$HOME/.config/shell/aliases" ]] && source "$HOME/.config/shell/aliases"
 [[ -f "$ZDOTDIR/.zsh_aliases" ]] && source "$ZDOTDIR/.zsh_aliases"
 
 # ──[ Shared Environment ]──────────────────────────────────────────────────────
@@ -174,8 +177,7 @@ unfunction _find_plugin
 # shells can read the same file. The MANPAGER reasoning lives there: bat does not
 # understand groff's backspace overstrike, so col strips it first, and
 # MANROFFOPT=-c forces the legacy format that col can actually strip.
-[[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env" ]] &&
-  source "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env"
+[[ -r "$HOME/.config/shell/env" ]] && source "$HOME/.config/shell/env"
 
 # ──[ History ]─────────────────────────────────────────────────────────────────
 HISTFILE="$ZDOTDIR/.zsh_history"
@@ -196,7 +198,7 @@ setopt NO_BEEP    # disable terminal bell on errors or no match
 # The prompt must be set last, so each module ends with it.
 # The shared module carries the portable half and must run first: the zsh module
 # ends with the prompt, and starship needs STARSHIP_CONFIG already exported.
-_shell_os_d="${XDG_CONFIG_HOME:-$HOME/.config}/shell/os.d"
+_shell_os_d="$HOME/.config/shell/os.d"
 case "$OSTYPE" in
   darwin*)
     [[ -r "$_shell_os_d/darwin" ]] && source "$_shell_os_d/darwin"

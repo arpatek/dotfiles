@@ -28,7 +28,8 @@ case $- in
 *) return ;;
 esac
 
-XDG_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+# The repo's own files are read from $HOME/.config, not $XDG_CONFIG_HOME: the
+# installer always links them there.
 
 # RHEL expects ~/.bashrc to source this; it is what loads /etc/profile.d in
 # non-login shells. Debian's equivalent is compiled into bash. First, so
@@ -39,7 +40,7 @@ XDG_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 # erasedups drops older duplicates; ignoreboth also skips leading-space commands
 # and consecutive repeats. histappend matters with multiple shells open: without
 # it the last one to exit overwrites the file instead of adding to it.
-HISTFILE="$XDG_CONFIG/bash/bash_history"
+HISTFILE="$HOME/.config/bash/bash_history"
 HISTSIZE=50000
 HISTFILESIZE=50000
 HISTCONTROL=ignoreboth:erasedups
@@ -110,11 +111,11 @@ fi
 
 # ──[ Environment ]─────────────────────────────────────────────────────────────
 # Shared with zsh: editor, umask, pager, man, GPG_TTY. POSIX only, so both can read it.
-[[ -r "$XDG_CONFIG/shell/env" ]] && source "$XDG_CONFIG/shell/env"
+[[ -r "$HOME/.config/shell/env" ]] && source "$HOME/.config/shell/env"
 
 # ──[ Aliases ]─────────────────────────────────────────────────────────────────
-[[ -r "$XDG_CONFIG/shell/aliases" ]] && source "$XDG_CONFIG/shell/aliases"
-[[ -r "$XDG_CONFIG/bash/bash_aliases" ]] && source "$XDG_CONFIG/bash/bash_aliases"
+[[ -r "$HOME/.config/shell/aliases" ]] && source "$HOME/.config/shell/aliases"
+[[ -r "$HOME/.config/bash/bash_aliases" ]] && source "$HOME/.config/bash/bash_aliases"
 
 # ──[ OS-Specific ]─────────────────────────────────────────────────────────────
 # Shared with zsh. Must come before the prompt block below, which reads the
@@ -124,7 +125,7 @@ Linux) _os=linux ;;
 Darwin) _os=darwin ;;
 *) _os="" ;;
 esac
-[[ -n "$_os" && -r "$XDG_CONFIG/shell/os.d/$_os" ]] && source "$XDG_CONFIG/shell/os.d/$_os"
+[[ -n "$_os" && -r "$HOME/.config/shell/os.d/$_os" ]] && source "$HOME/.config/shell/os.d/$_os"
 unset _os
 
 # ──[ Prompt ]──────────────────────────────────────────────────────────────────

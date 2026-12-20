@@ -18,7 +18,8 @@ alias ports='ss -tulpn'           # lsof is not installed by default here
 # matters: a host provisioned before this config existed will not have it, and
 # starship fails loudly on a missing STARSHIP_CONFIG rather than falling back.
 # id -un rather than $USER — the variable is routinely unset in containers.
+# $HOME/.config, where the installer links it, whatever $XDG_CONFIG_HOME says.
 if [ "${USER:-$(id -un)}" = "sysadmin" ] &&
-    [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/starship-sysadmin.toml" ]; then
-    export STARSHIP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/starship-sysadmin.toml"
+    [ -r "$HOME/.config/starship-sysadmin.toml" ]; then
+    export STARSHIP_CONFIG="$HOME/.config/starship-sysadmin.toml"
 fi
