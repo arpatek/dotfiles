@@ -6,8 +6,9 @@
 
 # ──[ Prompt ]──────────────────────────────────────────────────────────────────
 # Last, so starship sees STARSHIP_CONFIG from the shared module. Where starship
-# is not packaged, the same layout and palette built from zsh's own parts.
-if (($+commands[starship])); then
+# is not packaged, or under TERM=dumb where starship only prints an error, the
+# same layout and palette built from zsh's own parts.
+if (($+commands[starship])) && [[ "$TERM" != dumb ]]; then
   eval "$(starship init zsh)"
 else
   autoload -Uz vcs_info add-zsh-hook

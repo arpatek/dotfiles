@@ -175,7 +175,8 @@ _prompt_branch() {
 if ((EUID == 0)); then
     _set_plain_prompt
 else
-    if command -v starship >/dev/null 2>&1; then
+    # Not under TERM=dumb, where starship only prints an error.
+    if [[ "$TERM" != dumb ]] && command -v starship >/dev/null 2>&1; then
         # STARSHIP_CONFIG, if any, was exported by the shared os.d module above.
         eval "$(starship init bash)"
     else
