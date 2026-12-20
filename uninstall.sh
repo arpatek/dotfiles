@@ -5,7 +5,7 @@
 #              Packages, clones, shell history and backups stay.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 7.1
+# Version: 7.0
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -74,7 +74,7 @@ fi
 # ──[ Login Shell ]─────────────────────────────────────────────────────────────
 # First, so an interrupted run never leaves a login shell without its config.
 # The shell install.sh recorded before its first change goes back, if it is
-# still a valid login shell. Without a record, a version before 7.1 set zsh, so
+# still a valid login shell. Without a record, version 6 set zsh, so
 # zsh goes back to bash as it always did.
 reset_login_shell() {
   local user current wanted="/bin/bash" recorded=""

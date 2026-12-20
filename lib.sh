@@ -6,7 +6,7 @@
 #              backups, prompting and sudo session caching.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 2.1
+# Version: 2.0
 # =============================================================================
 
 # ──[ ANSI Color Codes ]────────────────────────────────────────────────────────

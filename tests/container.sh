@@ -6,7 +6,7 @@
 #              of this repo, not for a machine whose home holds real dotfiles.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.1
+# Version: 1.0
 # =============================================================================
 #
 # Checks, in order, as an unprivileged user with passwordless sudo:

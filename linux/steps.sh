@@ -6,7 +6,7 @@
 #              link and die; lib.sh provides run, ok and login_shell_of.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.2
+# Version: 1.0
 # =============================================================================
 
 # TIER, DISTRO, DISTRO_VERSION, LOGIN_SHELL, DRY_RUN and DOTFILES_DIR come from

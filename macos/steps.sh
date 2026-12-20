@@ -7,7 +7,7 @@
 #              remove_v5_brew_links.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-18
-# Version: 1.1
+# Version: 1.0
 # =============================================================================
 
 # DOTFILES_DIR, DRY_RUN and FAILED_STEPS come from install.sh.

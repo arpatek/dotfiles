@@ -6,7 +6,7 @@
 #              then runs install.sh again with that bash.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-18
-# Version: 1.1
+# Version: 1.0
 # =============================================================================
 #
 # install.sh runs this as: macos/bootstrap.sh INSTALL_SH [ARGUMENTS...]

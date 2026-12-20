@@ -131,7 +131,7 @@ uses. The empty `~/.gitconfig` the installer created goes too, unless something 
 written to it.
 
 On Linux it puts back the login shell from before the first install, or bash when that shell is
-no longer in `/etc/shells`. After a version before 7.1, which kept no record, zsh becomes bash.
+no longer in `/etc/shells`. After version 6, which kept no record, zsh becomes bash.
 It also removes `lpu`, which every user on the host shares, and the prompt says so. Packages,
 downloads, clones, shell history and backups stay.
 

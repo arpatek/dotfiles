@@ -6,7 +6,7 @@
 #              Prints the Brewfile lines that keep up with what it changed.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-15
-# Version: 2.2
+# Version: 2.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────

@@ -5,7 +5,7 @@
 #              casks and App Store apps, cleans up and runs brew doctor.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-02-26
-# Version: 2.2
+# Version: 2.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -30,7 +30,7 @@ trap 'printf "\n%s Failed at %s:%s. Update aborted.\n" \
   "$(FAILED)" "${BASH_SOURCE[0]}" "$LINENO" >&2' ERR
 
 # ──[ Argument Parsing ]────────────────────────────────────────────────────────
-VERSION="2.2"
+VERSION="2.1"
 DRY_RUN=false
 
 usage() {

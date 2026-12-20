@@ -6,7 +6,7 @@
 #              packages get there is in <os>/steps.sh.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 7.1
+# Version: 7.0
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
