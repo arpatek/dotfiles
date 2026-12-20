@@ -138,8 +138,9 @@ downloads, clones, shell history and backups stay.
 ### Upgrading a host from version 5
 
 Version 5 downloaded tools into `/usr/local` and `/opt`, where nothing updates them and where
-they hide the packaged versions. The cleanup keeps what version 7 put in the same places: the
-pinned tmux theme and a clone of nvim-arpa in `~/.config/nvim`.
+they hide the packaged versions. Its zsh plugin clones in `~/.config/zsh/plugins` load ahead of
+the distro's packages and never update. The cleanup keeps what version 7 put in the same places:
+the pinned tmux theme and a clone of nvim-arpa in `~/.config/nvim`.
 
 ```bash
 ./install.sh

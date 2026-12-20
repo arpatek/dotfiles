@@ -5,7 +5,7 @@
 #              the package manager. Lists them by default, removes with --apply.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-12-17
-# Version: 1.1
+# Version: 1.2
 # =============================================================================
 #
 # Run it once on a host that had version 5. Nothing updates these copies, and the
@@ -36,6 +36,9 @@ USER_PATHS=(
   "$HOME/.local/share/nvim"
   "$HOME/.local/state/nvim"
   "$HOME/.cache/nvim"
+  # Version 5's plugin clones, which nothing updates. .zshrc looks here before
+  # the distro's packages, so while they exist they win.
+  "$HOME/.config/zsh/plugins"
 )
 TMUX_PLUGINS="$HOME/.config/tmux/plugins"
 # Moved to the backup directory instead, since it may hold your own edits.
