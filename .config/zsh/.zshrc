@@ -72,8 +72,8 @@ zstyle ':completion:*' rehash true
 
 # ──[ Autosuggestions ]─────────────────────────────────────────────────────────
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
-# Cap how long a command autosuggestions will try to match — without this, long
-# pipeline history entries cause noticeable lag on every keystroke.
+# No suggestion once the typed line passes 20 characters. Without a cap, pasting
+# a long command makes autosuggestions search history for the whole paste.
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
 
 # ──[ Keymap ]──────────────────────────────────────────────────────────────────
@@ -88,8 +88,10 @@ bindkey -e
 
 # ──[ History Substring Search ]────────────────────────────────────────────────
 # Type any part of a previous command, then Up/Down to cycle matches. Complements
-# the inline autosuggestion. Must load before syntax highlighting. Without the
-# plugin, zsh's own widgets match on the start of the line instead.
+# the inline autosuggestion. Its README asks for syntax highlighting first, but
+# this order works too: the highlighter loaded below replaces the stand-in
+# _zsh_highlight the plugin defines, and the match is still highlighted.
+# Without the plugin, zsh's own widgets match on the start of the line instead.
 if _find_plugin zsh-history-substring-search zsh-history-substring-search.zsh; then
   source "$REPLY"
   _up=history-substring-search-up _down=history-substring-search-down
@@ -145,8 +147,8 @@ bindkey -M viins '\e\e' _toggle_vi_mode
 KEYTIMEOUT=5
 
 # ──[ Syntax Highlighting ]─────────────────────────────────────────────────────
-# Must load after all other plugins — it wraps zle widgets and will miss any
-# widgets registered after it loads. Homebrew's formula adds a zsh- prefix that
+# Loads after the plugins above so it wraps their widgets. fzf's widgets,
+# registered below, are not wrapped. Homebrew's formula adds a zsh- prefix that
 # the clone's directory does not have.
 if _find_plugin fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh ||
   _find_plugin zsh-fast-syntax-highlighting fast-syntax-highlighting.plugin.zsh ||

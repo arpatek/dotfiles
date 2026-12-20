@@ -83,7 +83,8 @@ bind '"\e[Z": menu-complete-backward'   # shift-TAB cycles back
 bind 'set mark-symlinked-directories on'
 bind 'set skip-completed-text on'
 
-# Alt+Alt toggles vi and emacs editing, matching the zsh binding.
+# Esc Esc toggles vi and emacs editing, as in zsh. Unlike zsh, bash lands in vi
+# insert mode: set -o vi always starts there.
 _toggle_editing_mode() {
     if [[ "$(set -o | awk '$1=="vi"{print $2}')" == "on" ]]; then
         set -o emacs
