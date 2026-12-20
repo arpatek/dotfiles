@@ -123,9 +123,13 @@ unset _map
 # Emacs mode by default. Double Esc enters vi command mode; double Esc again
 # returns to emacs. Single Esc inside vi insert still goes to vi command (normal
 # vi behavior). Starship's vimcmd_symbol updates on each toggle.
+#
+# bindkey only relinks main for the next line. zle -K switches the line being
+# edited, in both directions.
 _toggle_vi_mode() {
   if [[ "$KEYMAP" == vicmd ]] || [[ "$KEYMAP" == viins ]]; then
     bindkey -e
+    zle -K emacs
   else
     bindkey -v
     zle -K vicmd
