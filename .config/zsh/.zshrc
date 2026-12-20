@@ -107,6 +107,18 @@ for _map in emacs viins; do
 done
 unset _up _down _map
 
+# ──[ Home, End, Delete ]───────────────────────────────────────────────────────
+# RHEL and Fedora bind none of these, and macOS binds only the keypad-mode codes
+# its terminfo lists, while zsh leaves the terminal in normal mode. So each key
+# gets every encoding: normal mode (^[[H), keypad mode (^[OH), and tmux (^[[1~).
+for _map in emacs viins; do
+  bindkey -M $_map '^[[H' beginning-of-line '^[OH' beginning-of-line \
+    '^[[1~' beginning-of-line
+  bindkey -M $_map '^[[F' end-of-line '^[OF' end-of-line '^[[4~' end-of-line
+  bindkey -M $_map '^[[3~' delete-char
+done
+unset _map
+
 # ──[ Vi Mode Toggle ]──────────────────────────────────────────────────────────
 # Emacs mode by default. Double Esc enters vi command mode; double Esc again
 # returns to emacs. Single Esc inside vi insert still goes to vi command (normal
