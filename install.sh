@@ -6,7 +6,7 @@
 #              packages get there is in <os>/steps.sh.
 # Author: Juan Garcia (arpatek)
 # Created: 2026-05-05
-# Version: 7.0
+# Version: 7.1
 # =============================================================================
 
 # ──[ Bash Version Check ]──────────────────────────────────────────────────────
@@ -117,6 +117,7 @@ FAILED_STEPS=()
 
 # ──[ Links ]───────────────────────────────────────────────────────────────────
 declare -A WANTED=()
+declare -A MADE_DIRS=()
 LINKS_CURRENT=0
 CLONE_REAL="$(cd "$DOTFILES_DIR" && pwd -P)"
 
@@ -133,12 +134,26 @@ check_parent() {
   fi
 }
 
+# Creates a missing parent folder once. A dry run creates nothing, so without
+# the record it would propose the same folder, or one above it, again for every
+# file inside. mkdir -p creates the ones above, so they are recorded too.
+make_dir() {
+  local dir="$1" up
+  if [[ -d "$dir" || -n "${MADE_DIRS[$dir]:-}" ]]; then return 0; fi
+  up="$dir"
+  while [[ -n "$up" && -z "${MADE_DIRS[$up]:-}" ]]; do
+    MADE_DIRS["$up"]=1
+    up="${up%/*}"
+  done
+  run mkdir -p "$dir"
+}
+
 # Moves the file aside under its path relative to $HOME, so git/config and
 # ssh/config cannot overwrite each other and uninstall.sh knows where it goes.
 backup() {
   local target="$1"
   local dest="$BACKUP_DIR/${target#"$HOME"/}"
-  run mkdir -p "$(dirname "$dest")" || return 1
+  make_dir "$(dirname "$dest")" || return 1
   run mv "$target" "$dest" || return 1
   ok "Backed up ~/%s" "${target#"$HOME"/}"
 }
@@ -166,7 +181,7 @@ link() {
   if [[ -e "$dst" || -L "$dst" ]] && ! links_into "$dst" "$ours"; then
     backup "$dst" || return 1
   fi
-  run mkdir -p "$(dirname "$dst")" || return 1
+  make_dir "$(dirname "$dst")" || return 1
   # -n: without it, replacing a link to a directory creates the new link inside
   # that directory and leaves the old one in place.
   run ln -sfn "$src" "$dst" || return 1
