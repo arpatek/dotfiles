@@ -15,21 +15,27 @@
 #
 # Sets REPLY to the plugin's file and leaves the sourcing to the caller. Sourced
 # inside a function, a plugin's plain `typeset` would create locals.
+#
+# Homebrew is searched through its opt link into the keg, not through share.
+# Homebrew makes every share/zsh* a real directory inside share, which is
+# group-writable, and compinit calls any fpath entry under a group-writable
+# parent insecure. zsh-completions goes on fpath, and fast-syntax-highlighting
+# adds its own directory, so both must come from the keg.
 _find_plugin() {
   local dir
-  for dir in "$ZDOTDIR/plugins" ${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/share} /usr/share; do
-    REPLY="$dir/$1/$2"
+  for dir in "$ZDOTDIR/plugins/$1" \
+    ${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/opt/$1/share/$1} "/usr/share/$1"; do
+    REPLY="$dir/$2"
     [[ -r "$REPLY" ]] && return 0
   done
   return 1
 }
 
 # zsh-completions must be added to fpath before compinit runs. A clone keeps
-# them in src/, Homebrew at the top of its directory. :A resolves Homebrew's
-# link into its keg: compinit calls a directory insecure when its parent is
-# group-writable, as Homebrew's share is.
+# them in src/, Homebrew at the top of its directory. :a drops the trailing /.
+# without resolving the opt link, so the path survives a brew upgrade.
 if _find_plugin zsh-completions src || _find_plugin zsh-completions .; then
-  fpath=("${REPLY:A}" $fpath)
+  fpath=("${REPLY:a}" $fpath)
 fi
 _find_plugin zsh-autosuggestions zsh-autosuggestions.zsh && source "$REPLY"
 
@@ -44,12 +50,15 @@ autoload -Uz compinit
 # without EXTENDED_GLOB, which made this test always true. The touch matters
 # too: compinit leaves a dump that is still valid alone, so its age would never
 # reset.
-_fresh_dump=("$ZSH_CACHE/.zcompdump"(N.mh-24))
+#
+# L+0 makes an empty dump stale: -C sources the dump unchecked, so an empty one
+# would mean no completion at all for a day. Touching only after compinit
+# succeeds keeps an aborted compinit from leaving one behind.
+_fresh_dump=("$ZSH_CACHE/.zcompdump"(N.mh-24L+0))
 if ((${#_fresh_dump})); then
     compinit -C -d "$ZSH_CACHE/.zcompdump"
 else
-    compinit -d "$ZSH_CACHE/.zcompdump"
-    touch "$ZSH_CACHE/.zcompdump"
+    compinit -d "$ZSH_CACHE/.zcompdump" && touch "$ZSH_CACHE/.zcompdump"
 fi
 unset _fresh_dump
 zmodload zsh/complist
