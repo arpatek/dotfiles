@@ -87,12 +87,16 @@ unset _map
 
 # ──[ Completion ]──────────────────────────────────────────────────────────────
 # Distro-packaged, unlike zsh's vendored zsh-completions. Path differs by distro.
-for _c in /usr/share/bash-completion/bash_completion \
-    /etc/bash_completion \
-    /opt/homebrew/etc/profile.d/bash_completion.sh; do
-    [[ -r "$_c" ]] && source "$_c" && break
-done
-unset _c
+# Skipped when /etc/profile.d/bash_completion.sh has loaded it already, as it
+# does in most Linux shells: a second load costs as much as the first.
+if [[ -z "${BASH_COMPLETION_VERSINFO-}" ]]; then
+    for _c in /usr/share/bash-completion/bash_completion \
+        /etc/bash_completion \
+        /opt/homebrew/etc/profile.d/bash_completion.sh; do
+        [[ -r "$_c" ]] && source "$_c" && break
+    done
+    unset _c
+fi
 
 # ──[ Environment ]─────────────────────────────────────────────────────────────
 # Shared with zsh: editor, umask, pager, man, GPG_TTY. POSIX only, so both can read it.
