@@ -159,7 +159,9 @@ unfunction _find_plugin
 
 # ──[ Fuzzy Finder (fzf) ]──────────────────────────────────────────────────────
 # Ctrl+R history · Ctrl+T files · Alt+C cd. Border style is set per-OS in os.d/.
-(($+commands[fzf])) && eval "$(fzf --zsh)"
+# Only on a terminal: fzf's script restores every option it saved, zle
+# included, which zsh refuses without one, and its keys need one anyway.
+(($+commands[fzf])) && [[ -t 0 ]] && eval "$(fzf --zsh)"
 
 # ──[ Smart Directory Jump (zoxide) ]───────────────────────────────────────────
 # z <query> jumps to the most-frecent match; zi is an fzf picker.
