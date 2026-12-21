@@ -144,6 +144,13 @@ if ((${#system_found[@]} > 0)); then
 fi
 printf "%s Removed\n" "$(COMPLETE)"
 
+# starship's init writes its own full path into the prompt, so the shell this
+# ran from keeps calling the removed binary and prints no prompt at all.
+if [[ " ${system_found[*]} " == *" /usr/local/bin/starship "* ]]; then
+  printf "%s This shell still calls the removed starship for its prompt. Start a new one: exec %s -l\n" \
+    "$(LAMBDA)" "${SHELL##*/}"
+fi
+
 # dnf recorded ripgrep as neovim's dependency, so removing neovim takes it too
 # unless it is marked first.
 if command -v rpm >/dev/null 2>&1 && rpm -q neovim >/dev/null 2>&1; then
