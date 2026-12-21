@@ -36,10 +36,8 @@ USER_PATHS=(
   "$HOME/.local/share/nvim"
   "$HOME/.local/state/nvim"
   "$HOME/.cache/nvim"
-  # Version 5's plugin clones, which nothing updates. .zshrc looks here before
-  # the distro's packages, so while they exist they win.
-  "$HOME/.config/zsh/plugins"
 )
+ZSH_PLUGINS="$HOME/.config/zsh/plugins"
 TMUX_PLUGINS="$HOME/.config/tmux/plugins"
 # Moved to the backup directory instead, since it may hold your own edits.
 NVIM_CONFIG="$HOME/.config/nvim"
@@ -98,6 +96,17 @@ tmux_plugin_leftovers() {
   done
 }
 
+# Nothing updates version 5's clones, and .zshrc looks there before the distro's
+# packages, so they win while they exist. RHEL has no such packages: there the
+# clones are the only copy and stay.
+zsh_plugins_packaged() {
+  [[ -d /usr/share/zsh-autosuggestions && -d /usr/share/zsh-syntax-highlighting ]]
+}
+
+zsh_plugin_leftovers() {
+  if zsh_plugins_packaged; then present "$ZSH_PLUGINS"; fi
+}
+
 # A clone of nvim-arpa is what version 7 installs there as well.
 nvim_config_leftover() {
   if [[ "$(git -C "$NVIM_CONFIG" remote get-url origin 2>/dev/null || true)" == *nvim-arpa* ]]; then
@@ -108,9 +117,13 @@ nvim_config_leftover() {
 
 # ──[ Main ]────────────────────────────────────────────────────────────────────
 mapfile -t system_found < <(present "${SYSTEM_PATHS[@]}")
-mapfile -t user_found < <(present "${USER_PATHS[@]}"; tmux_plugin_leftovers)
+mapfile -t user_found < <(present "${USER_PATHS[@]}"; zsh_plugin_leftovers; tmux_plugin_leftovers)
 mapfile -t config_found < <(nvim_config_leftover)
 all_found=("${system_found[@]}" "${user_found[@]}" "${config_found[@]}")
+
+if [[ -d "$ZSH_PLUGINS" ]] && ! zsh_plugins_packaged; then
+  printf "%s Keeping %s: no packaged zsh plugins are installed to replace it\n" "$(PLUS)" "$ZSH_PLUGINS"
+fi
 
 if ((${#all_found[@]} == 0)); then
   printf "%s Nothing left over from version 5\n" "$(COMPLETE)"

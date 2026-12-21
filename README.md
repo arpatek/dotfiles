@@ -139,8 +139,10 @@ downloads, clones, shell history and backups stay.
 
 Version 5 downloaded tools into `/usr/local` and `/opt`, where nothing updates them and where
 they hide the packaged versions. Its zsh plugin clones in `~/.config/zsh/plugins` load ahead of
-the distro's packages and never update. The cleanup keeps what version 7 put in the same places:
-the pinned tmux theme and a clone of nvim-arpa in `~/.config/nvim`.
+the distro's packages and never update, so they go too, except where those packages are not
+installed: RHEL 10 has none, and there the clones are the only copy. The cleanup also keeps what
+version 7 put in the same places: the pinned tmux theme and a clone of nvim-arpa in
+`~/.config/nvim`.
 
 ```bash
 ./install.sh
