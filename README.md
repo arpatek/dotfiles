@@ -296,10 +296,21 @@ the config already does, offering `~/.ssh/{hostname}.key` to every host, and the
 ## Gotchas
 
 **New files are private.** `umask 027` means other users cannot read what you create. `sudo`
-keeps it, so `sudo tee /etc/example.conf` can write a file its service cannot read. Set the mode
-with `sudo install -m 644`, or work in `sudo -i`, which uses the normal 022 once `root-setup.sh`
-has run. Only interactive shells set it: `scp`, `sftp`, `rsync` and `ssh host cmd` keep the
-system's umask, normally 022, so files deployed that way stay readable to services.
+keeps it, so `sudo tee /etc/example.conf` can write a file its service cannot read. On a host that
+runs services, give `sudo` its own 022 with a sudoers drop-in. Files you create yourself stay
+private:
+
+```bash
+printf 'Defaults umask = 0022\nDefaults umask_override\n' > /tmp/umask &&
+  sudo visudo -cf /tmp/umask &&
+  sudo install -m 440 -o root -g root /tmp/umask /etc/sudoers.d/umask
+rm -f /tmp/umask
+```
+
+Without it, set the mode with `sudo install -m 644`, or work in `sudo -i`, which uses the normal
+022 once `root-setup.sh` has run. Only interactive shells set it: `scp`, `sftp`, `rsync` and
+`ssh host cmd` keep the system's umask, normally 022, so files deployed that way stay readable to
+services.
 
 **A broken repo is not "unsupported".** Support is written down in `linux/packages.conf`. If
 `dnf` or `apt` fails, the installer stops and says so. The configs are already linked by then,
