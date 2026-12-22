@@ -8,7 +8,8 @@
 # JetBrainsMono NFM was the iTerm2 face; "Mono" variant keeps Nerd Font glyphs
 # cell-width so powerline segments in starship align.
 font-family = "JetBrainsMono Nerd Font Mono"
-font-size = 15
+# Sized so two 80-col tmux panes fit side by side in a full-screen window.
+font-size = 14
 
 # ──[ Colors ]──────────────────────────────────────────────────────────────────
 # The arpatek palette, ported verbatim from the old iTerm2 profile so the
